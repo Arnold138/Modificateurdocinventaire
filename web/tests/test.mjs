@@ -10,6 +10,7 @@ import { emptyFieldsWithInk, prepareCell, applyCellWords } from '../core/ocrprep
 import { newPage, newProject, analyze, reclassify, allFields, cycleKind, addLockZone, upgradePage } from '../core/model.js';
 import { buildTxt, composeIntoSource, paperColor } from '../core/exports.js';
 import { buildPdf, jpegInfo } from '../core/pdf.js';
+import { textItems } from '../core/textlayer.js';
 import { parseDelimited, buildDataPage } from '../core/importers.js';
 import { packProject, unpackProject } from '../core/store.js';
 import { numberLots, setLot, resyncLots, clearLots, lotsActive, objectLines, repairName, removeLot, addLot, canAddLot, createEmptyLots, fillLotsAutomatically } from '../core/lots.js';
@@ -1347,11 +1348,31 @@ test('Export PDF : une page par image, JPEG gardé tel quel, largeur A4', () => 
   eq(jpegs[0].length, pdf.subarray(at, at + jpegs[0].length).findIndex((v, i) => v !== jpegs[0][i]) < 0 ? jpegs[0].length : -1, 'JPEG intact dans le PDF');
 });
 
+/** Texte des trois pages de test (même scénario que la commande export-pdf de Windows). */
+function pdfTexts() {
+  const p = fromPages(['page1', 'page2', 'page5']);
+  numberLots(p, 1);
+  p.Pages[0].Tables[0].Rows[1].Lines[0].Cells[0].Text = '1 écran « œuvre » — 12 € (copie) ✓';
+  const plan = planArrangement(p);
+  return [0, 1, 2].map((k) => textItems(p, plan, k, (l, c) => [{ Text: c.Text, X: c.Box.X + c.Indent, Y: c.Box.Y, W: c.Box.Width, H: c.Box.Height }]));
+}
+
+test('Export PDF : texte invisible sélectionnable (caractères français, ordre de lecture, lots)', () => {
+  const jpegs = ['page1', 'page2', 'page5'].map((n) => new Uint8Array(readFileSync(join(FIX, n + '.jpg'))));
+  const texts = pdfTexts();
+  const pdf = new TextDecoder('latin1').decode(buildPdf(jpegs, 'x', texts));
+  check(pdf.includes('BT 3 Tr') && pdf.includes('/BaseFont /Helvetica /Encoding /WinAnsiEncoding'), 'texte invisible, police standard');
+  check(pdf.includes('(1 \\351cran \\253 \\234uvre \\273 \\227 12 \\200 \\(copie\\) ?) Tj'), 'é « œ » — € et parenthèses codés, ✓ remplacé');
+  const t0 = texts[0];
+  check(t0.length > 10 && t0.some((t) => t.Text === '1'), `texte de la page et numéros de lot (${t0.length})`);
+  for (let i = 1; i < t0.length; i++) check(t0[i].Y + t0[i].H / 2 >= t0[i - 1].Y + t0[i - 1].H / 2 - Math.max(t0[i].H, t0[i - 1].H), `ordre de lecture (${t0[i - 1].Text} / ${t0[i].Text})`);
+});
+
 const windowsPdf = process.argv[8];
 if (windowsPdf) {
   test('Export PDF identique à Windows (octet pour octet)', () => {
     const jpegs = ['page1', 'page2', 'page5'].map((n) => new Uint8Array(readFileSync(join(FIX, n + '.jpg'))));
-    const js = buildPdf(jpegs, 'BEENDHI prisé – modifié'), win = new Uint8Array(readFileSync(windowsPdf));
+    const js = buildPdf(jpegs, 'BEENDHI prisé – modifié', pdfTexts()), win = new Uint8Array(readFileSync(windowsPdf));
     eq(win.length, js.length, 'taille');
     eq(-1, win.findIndex((v, i) => v !== js[i]), 'premier octet différent');
   });

@@ -107,6 +107,19 @@ export function textLayout(line, f, text = f.Text) {
   return { size, lines, top, baseHeight: b.Height, bold };
 }
 
+/**
+ * Lignes du texte d'une case modifiée telles qu'elles sont dessinées à l'export (même taille, même coupure, même
+ * alignement), pour le texte invisible du PDF : { Text, X, Y, W, H } en coordonnées de sa page.
+ */
+export function typedLines(line, f) {
+  const t = textLayout(line, f);
+  return linesWithOffsets(f.Text, t.lines).map((l, i) => {
+    const w = Math.min(measure(l.text, t.size, t.bold), f.Box.Width);
+    const x = f.Align === 'Right' ? Rect.right(f.Box) - f.Indent - w : f.Align === 'Center' ? f.Box.X + (f.Box.Width - w) / 2 : f.Box.X + f.Indent;
+    return { Text: l.text, X: x, Y: t.top + i * LINE_HEIGHT * t.size, W: w, H: LINE_HEIGHT * t.size };
+  });
+}
+
 // ---------- Écriture de l'imprimé (export) ----------
 
 const median = (v) => { const s = [...v].sort((a, b) => a - b); return s.length ? s[Math.trunc(s.length / 2)] : null; };

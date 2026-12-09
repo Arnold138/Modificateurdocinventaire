@@ -7,6 +7,7 @@ import { detectGrids } from './core/rules.js';
 import { prepare, mapBack, emptyFieldsWithInk, prepareCell, applyCellWords } from './core/ocrprep.js';
 import { newPage, newProject, analyze, reclassify, allFields, isModified, cycleKind, kindLabel, findLine, firstText, upgradePage, carryOver, allLines, lineBounds } from './core/model.js';
 import { buildPdf } from './core/pdf.js';
+import { textItems, onSource } from './core/textlayer.js';
 import { buildTxt, txtBlob, composeIntoSource, outputName } from './core/exports.js';
 import { decodeText, parseDelimited, readXlsx, buildDataPage } from './core/importers.js';
 import { packProject, unpackProject, EXTENSION } from './core/store.js';
@@ -22,7 +23,7 @@ import { frameSignature, lotFrameEnabled, frameToggles } from './core/lotcolumn.
 import { canCopyLine, canAddRows, canAddAbove, canSplit, addedRowOf, copyLine, addBlankLine, locate, splitAt, splitTypedText, removeAddedRow, canSplitBelow, splitBelow, addTotalLine, lastObjectLine, rowTrimOf, trimRow, untrimRow, trimsOf, compactRow, canCompact, setGap, autoCompactMoved } from './core/rows.js';
 import { decodeImage, pdfPages, isImageName, mimeOf } from './services/decode.js';
 import { recognize, warmUp } from './services/ocr.js';
-import { rasterToCanvas, canvasToBlob, renderEdits, freeCanvas, lineExtra, pageRaster } from './services/canvas.js';
+import { rasterToCanvas, canvasToBlob, renderEdits, freeCanvas, lineExtra, pageRaster, typedLines } from './services/canvas.js';
 import * as db from './services/db.js';
 import { PageView } from './ui/pageview.js';
 import { addBlankPage, blankBase, canBeModel, addColumn, removeColumn, addRows } from './core/addpage.js';
@@ -1623,7 +1624,7 @@ async function editedOf(page) {
  * Pages exportées en JPEG (photos et PDF), totaux recalculés avant : chaque page telle qu'à l'écran (corrections, lots,
  * lots 0 recollés, pages « lots de fin », lignes ajoutées). Sert à l'export JPEG et à l'export PDF.
  */
-async function renderPages(only = null) {
+async function renderPages(only = null, withText = false) {
   const plan = replan();
   recomputeAll();
   const all = pages().map((page, k) => ({ page, k })).filter((x) => x.page.Source === 'Image');
@@ -1638,7 +1639,7 @@ async function renderPages(only = null) {
     const edited = await editedOf(page);
     if (edited) for (const u of plan.units.filter((x) => x.p === unitPages[i])) crops.set(u, unitCrop(u, edited));
   }
-  const files = [];
+  const files = [], texts = [];
   const frame = lotFrameEnabled(state.project);
   for (let i = 0; i < targets.length; i++) {
     const { page, k } = targets[i];
@@ -1649,6 +1650,8 @@ async function renderPages(only = null) {
     const edited = page.EndLots ? (tpl >= 0 ? await editedOf(pages()[tpl]) : null) : await editedOf(page);
     if (!edited) continue;
     let final = edited;
+    // Texte de la page (sélectionnable et copiable dans le PDF), placé comme sur l'image.
+    let text = withText ? textItems(state.project, plan, k, typedLines) : [];
     const arranged = pageArranged(state.project, plan, k);
     if (arranged) final = composePage(state.project, plan, k, edited, crops);
     // Page qui garde sa forme : la photo d'origine, inchangée sauf dans les cases modifiées.
@@ -1656,14 +1659,16 @@ async function renderPages(only = null) {
       const src = await orientedSource(page);
       if (!src) continue;
       final = composeIntoSource(src, page, edited, frame);
+      if (withText) text = onSource(text, page, src.w, src.h);
     }
     const canvas = rasterToCanvas(final);
     const blob = await canvasToBlob(canvas, 'image/jpeg', 0.93);
     freeCanvas(canvas);
     files.push(new File([blob], outputName(page), { type: 'image/jpeg' }));
+    texts.push(text);
   }
   progress(null);
-  return { plan, files };
+  return { plan, files, texts };
 }
 
 /** Phrase sur les lots 0 recollés (pour les messages d'export). */
@@ -1671,12 +1676,12 @@ const zeroNote = (plan) => { const z = plan.moving.filter((u) => u.kind === 'zer
 
 /** Export PDF : tout le document (ou la page affichée) en un fichier, une page PDF par page. */
 async function exportPdf(only = null) {
-  const { plan, files } = await renderPages(only);
+  const { plan, files, texts } = await renderPages(only, true);
   if (!files.length) return status('Pas de photo ni de PDF à exporter (les TXT, CSV et XLSX s\'exportent en .txt).');
   status('Création du PDF…'); await tick();
   const jpegs = await Promise.all(files.map(async (f) => new Uint8Array(await f.arrayBuffer())));
   const name = `${state.project.Name}${only ? ` - page ${pages().indexOf(only) + 1}` : ''} - modifié.pdf`;
-  const pdf = new File([buildPdf(jpegs, state.project.Name)], name.replace(/[\\/:*?"<>|]/g, '_'), { type: 'application/pdf' });
+  const pdf = new File([buildPdf(jpegs, state.project.Name, texts)], name.replace(/[\\/:*?"<>|]/g, '_'), { type: 'application/pdf' });
   const skipped = only ? 0 : pages().filter((p) => p.Source !== 'Image').length;
   status(`PDF prêt : ${files.length} page(s).`);
   await deliver([pdf], 'PDF prêt', `<p>${files.length} page(s), chacune telle qu'à l'écran (corrections${lotsActive(state.project) ? ', numéros de lot' : ''}, totaux recalculés).${zeroNote(plan)}${skipped ? ` ${skipped} page(s) TXT/CSV/XLSX non comprise(s) (elles s'exportent en .txt).` : ''}</p>`);

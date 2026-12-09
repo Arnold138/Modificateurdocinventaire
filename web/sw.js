@@ -19,6 +19,7 @@ const ASSETS = [
   'core/ocrprep.js',
   'core/pagerepair.js',
   'core/pdf.js',
+  'core/textlayer.js',
   'core/rows.js',
   'core/rules.js',
   'core/store.js',

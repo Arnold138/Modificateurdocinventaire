@@ -347,11 +347,38 @@ if (args.Length > 0 && args[0] == "replay")
     foreach (var l in new[] { mac, asus, acer, blank! }) Console.WriteLine($"   [{(l.LotSlot ? l.Lot : "-")}] {l.Cells[0].Text}");
     return 0;
 }
+if (args.Length > 0 && args[0] == "pdf-real")
+{
+    // pdf-real <projet.json> <dossier des pageN.jpg> <out.pdf> : PDF avec texte invisible (pages redressées telles qu'exportées).
+    var project = JsonSerializer.Deserialize<InventoryProject>(File.ReadAllText(args[1]), RetoucheInventaire.Core.Storage.ProjectStore.Json)!;
+    foreach (var pg in project.Pages) PageAnalyzer.Upgrade(pg);
+    var plan = RetoucheInventaire.Core.Export.Arrangement.Build(project);
+    var jpegs = new List<byte[]>();
+    var texts = new List<IReadOnlyList<RetoucheInventaire.Core.Export.TextItem>>();
+    for (int k = 0; k < project.Pages.Count; k++)
+    {
+        string f = Path.Combine(args[2], $"page{k + 1}.jpg");
+        if (!File.Exists(f)) continue;
+        jpegs.Add(File.ReadAllBytes(f));
+        texts.Add(RetoucheInventaire.Core.Export.TextLayer.Items(project, plan, k,
+            (l, c) => [new RetoucheInventaire.Core.Export.TextItem(c.Text, c.Box.X + c.Indent, c.Box.Y, c.Box.Width, c.Box.Height)]));
+    }
+    File.WriteAllBytes(args[3], RetoucheInventaire.Core.Export.PdfWriter.Build(jpegs, project.Name, texts));
+    return 0;
+}
 if (args.Length > 0 && args[0] == "export-pdf")
 {
     // PDF des trois pages de test (comparé au PDF de la version iPad).
     var jpegs = new[] { "page1", "page2", "page5" }.Select(n => File.ReadAllBytes(Path.Combine(Fixtures.Dir, n + ".jpg"))).ToList();
-    File.WriteAllBytes(args[1], RetoucheInventaire.Core.Export.PdfWriter.Build(jpegs, "BEENDHI prisé – modifié"));
+    var p = new InventoryProject();
+    foreach (var n in new[] { "page1", "page2", "page5" }) p.Pages.Add(Fixtures.Analyze(n));
+    Lots.Number(p, 1);
+    var f = p.Pages[0].Tables[0].Rows[1].Lines[0].Cells[0];
+    f.Text = "1 écran « œuvre » — 12 € (copie) ✓";
+    var plan = RetoucheInventaire.Core.Export.Arrangement.Build(p);
+    var texts = Enumerable.Range(0, 3).Select(k => (IReadOnlyList<RetoucheInventaire.Core.Export.TextItem>)RetoucheInventaire.Core.Export.TextLayer.Items(p, plan, k,
+        (l, c) => [new RetoucheInventaire.Core.Export.TextItem(c.Text, c.Box.X + c.Indent, c.Box.Y, c.Box.Width, c.Box.Height)])).ToList();
+    File.WriteAllBytes(args[1], RetoucheInventaire.Core.Export.PdfWriter.Build(jpegs, "BEENDHI prisé – modifié", texts));
     return 0;
 }
 if (args.Length > 0 && args[0] == "export-fin")

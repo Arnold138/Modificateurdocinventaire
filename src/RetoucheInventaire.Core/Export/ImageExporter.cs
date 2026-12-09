@@ -118,6 +118,20 @@ public static class ImageExporter
         return output;
     }
 
+    /// <summary>Point de la page redressée → point de la photo d'origine orientée (comme au rendu de la page).</summary>
+    public static Func<double, double, PointD> PageToSource(Page page, int sourceWidth, int sourceHeight)
+    {
+        var crop = page.Crop ?? Quad.FullImage(sourceWidth, sourceHeight);
+        int W = page.Width, H = page.Height;
+        double a = page.Skew * Math.PI / 180, cos = Math.Cos(a), sin = Math.Sin(a), cx = W / 2.0, cy = H / 2.0;
+        var toSource = ImageOps.Homography(crop, W, H);
+        return (u, v) =>
+        {
+            double du = u - cx, dv = v - cy;
+            return toSource(cx + cos * du - sin * dv, cy + sin * du + cos * dv);
+        };
+    }
+
     /// <summary>
     /// Recopie les cases modifiées (et les numéros de lot) de la page redressée (déjà retouchée par l'application)
     /// dans la photo d'origine orientée. Tout le reste de la photo est inchangé.

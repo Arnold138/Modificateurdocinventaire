@@ -40,6 +40,25 @@ public static class ImageExportService
         return ImageExporter.Tint(image, rects);
     }
 
+    /// <summary>
+    /// Lignes du texte d'une case modifiée telles qu'elles sont dessinées à l'export (même taille, même coupure,
+    /// même alignement), pour le texte invisible du PDF.
+    /// </summary>
+    public static IEnumerable<TextItem> TypedLines(PrintedLine line, Field f)
+    {
+        var device = CanvasDevice.GetSharedDevice();
+        bool bold = TextPlacement.IsBold(line);
+        var bb = PageLayout.BaseBox(line, f);
+        var (size, lines, top) = TextPlacement.Layout(line, f, f.Text, BaseSize(device, f, bb.Height, bold), (t, z) => Width(device, t, z, bold));
+        var output = new List<TextItem>();
+        for (int i = 0; i < lines.Count; i++)
+        {
+            double w = Math.Min(Width(device, lines[i], size, bold), f.Box.Width);
+            output.Add(new TextItem(lines[i], TextPlacement.LineX(f, w), top + i * LineHeightRatio * size, w, LineHeightRatio * size));
+        }
+        return output;
+    }
+
     /// <summary>Dessine les cases modifiées sur la page redressée (Win2D, même mise en page qu'à l'écran).</summary>
     public static Raster RenderEdits(ModelPage page, Raster flat, bool lotFrame = true)
     {

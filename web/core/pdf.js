@@ -1,6 +1,7 @@
 // Export PDF : une page par image JPEG (la page telle qu'exportée en JPEG : corrections, lots, totaux).
 // Pas de bibliothèque : le JPEG est mis tel quel dans le PDF (DCTDecode), pleine page, largeur A4 (595 pt),
-// hauteur au prorata. Portage identique dans Export/PdfWriter.cs.
+// hauteur au prorata. Par-dessus, le texte de la page en invisible (comme un PDF passé à l'OCR) : il se sélectionne,
+// se copie et se recherche dans Adobe Reader ou un autre lecteur. Portage identique dans Export/PdfWriter.cs.
 
 const A4_WIDTH = 595;
 
@@ -33,8 +34,51 @@ function pdfText(s) {
 
 const fmt = (v) => (Math.round(v * 100) / 100).toString();
 
-/** PDF d'une page par image JPEG (Uint8Array), dans l'ordre. */
-export function buildPdf(jpegs, title = '') {
+// Caractères 0x80 à 0x9F de WinAnsiEncoding (\0 : case vide).
+const HIGH = '€\0‚ƒ„…†‡ˆ‰Š‹Œ\0Ž\0\0‘’“”•–—˜™š›œ\0žŸ';
+
+/** Octets WinAnsi (police standard Helvetica) d'un texte ; un caractère hors de cette table devient « ? ». */
+export function winAnsi(s) {
+  const out = [];
+  for (const ch of s.normalize('NFC')) {
+    let c = ch.codePointAt(0);
+    if (c === 9 || c === 10 || c === 13 || c === 0x2009 || c === 0x202f || c === 0x2007) c = 32;
+    if ((c >= 0x20 && c <= 0x7e) || (c >= 0xa0 && c <= 0xff)) out.push(c);
+    else if (HIGH.indexOf(ch) >= 0) out.push(0x80 + HIGH.indexOf(ch));
+    else out.push(63);
+  }
+  return out;
+}
+
+/** Chaîne PDF littérale (octets WinAnsi, échappés en octal hors ASCII imprimable). */
+function literal(b) {
+  let s = '(';
+  for (const x of b) {
+    if (x === 40 || x === 41 || x === 92) s += '\\' + String.fromCharCode(x);
+    else if (x < 0x20 || x > 0x7e) s += '\\' + x.toString(8).padStart(3, '0');
+    else s += String.fromCharCode(x);
+  }
+  return s + ')';
+}
+
+/**
+ * Texte invisible d'une page (mode de rendu 3) : chaque morceau { Text, X, Y, W, H } (pixels de l'image) occupe sa boîte,
+ * avec des chasses fixes étirées (Tz) à la largeur du texte imprimé.
+ */
+export function textOps(items, s, ph) {
+  let ops = '';
+  for (const t of items) {
+    const b = winAnsi(t.Text.trim());
+    if (b.length === 0 || t.W <= 0 || t.H <= 0) continue;
+    const fs = Math.max(1, t.H * s * 0.9);
+    const tz = Math.min(10000, Math.max(1, (100 * t.W * s) / (b.length * 0.5 * fs)));
+    ops += `/F0 ${fmt(fs)} Tf ${fmt(tz)} Tz 1 0 0 1 ${fmt(t.X * s)} ${fmt(ph - (t.Y + 0.8 * t.H) * s)} Tm ${literal(b)} Tj\n`;
+  }
+  return ops ? `\nBT 3 Tr\n${ops}ET` : '';
+}
+
+/** PDF d'une page par image JPEG (Uint8Array), dans l'ordre, avec le texte de chaque page (pixels de son image) en invisible. */
+export function buildPdf(jpegs, title = '', text = null) {
   const enc = new TextEncoder();
   const chunks = [];
   let size = 0;
@@ -53,17 +97,22 @@ export function buildPdf(jpegs, title = '') {
   obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
   obj(2, `<< /Type /Pages /Count ${n} /Kids [${jpegs.map((_, i) => `${4 + 3 * i} 0 R`).join(' ')}] >>`);
   obj(3, `<< /Title ${pdfText(title)} /Producer (Retouche d'inventaire) >>`);
+  const fontObj = 4 + 3 * n;
   jpegs.forEach((jpeg, i) => {
     const { w, h, comps } = jpegInfo(jpeg);
     const pw = A4_WIDTH, ph = (A4_WIDTH * h) / w;
     const p = 4 + 3 * i;
-    const content = enc.encode(`q ${fmt(pw)} 0 0 ${fmt(ph)} 0 0 cm /Im0 Do Q`);
-    obj(p, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt(pw)} ${fmt(ph)}] /Resources << /XObject << /Im0 ${p + 1} 0 R >> >> /Contents ${p + 2} 0 R >>`);
+    const ops = text && i < text.length ? textOps(text[i], pw / w, ph) : '';
+    const content = enc.encode(`q ${fmt(pw)} 0 0 ${fmt(ph)} 0 0 cm /Im0 Do Q${ops}`);
+    const font = ops ? ` /Font << /F0 ${fontObj} 0 R >>` : '';
+    obj(p, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt(pw)} ${fmt(ph)}] /Resources << /XObject << /Im0 ${p + 1} 0 R >>${font} >> /Contents ${p + 2} 0 R >>`);
     const cs = comps === 1 ? '/DeviceGray' : comps === 4 ? '/DeviceCMYK' : '/DeviceRGB';
     obj(p + 1, `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace ${cs} /BitsPerComponent 8 /Filter /DCTDecode${comps === 4 ? ' /Decode [1 0 1 0 1 0 1 0]' : ''} /Length ${jpeg.length} >>`, jpeg);
     obj(p + 2, `<< /Length ${content.length} >>`, content);
   });
-  const xref = size, count = 4 + 3 * n;
+  // Police du texte invisible : Helvetica (aucune police embarquée), chasse fixe de 500.
+  obj(fontObj, `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 255 /Widths [${Array(224).fill('500').join(' ')}] >>`);
+  const xref = size, count = 5 + 3 * n;
   let table = `xref\n0 ${count}\n0000000000 65535 f \n`;
   for (let k = 1; k < count; k++) table += `${String(offsets[k]).padStart(10, '0')} 00000 n \n`;
   put(table);

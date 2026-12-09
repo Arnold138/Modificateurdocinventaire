@@ -239,3 +239,14 @@
   épaisseur, même encre), plus avec un gris fixe.
 - Le filet du haut de chaque ligne ajoutée est celui qui sépare les deux rangées voisines (redressé) ; là où une écriture
   le croise ou où il est effacé, la colonne vient du filet de la rangée recopiée.
+
+## PDF exporté : texte sélectionnable et copiable (09/12)
+
+- Chaque page du PDF exporté porte, par-dessus l'image, le texte de la page en invisible (comme un PDF passé à l'OCR,
+  police standard Helvetica, rien d'embarqué) : on peut sélectionner, copier-coller et rechercher dans Adobe Reader,
+  Aperçu, Edge… Texte imprimé non retouché : placé exactement sur son encre ; texte tapé ou corrigé : placé comme il est
+  dessiné (mêmes lignes, même alignement) ; numéros de lot compris ; ordre de lecture de haut en bas, de gauche à droite.
+- Le texte copié est celui que l'application a lu ou que l'on a tapé : une écriture à la main lue de travers à
+  l'import ressort telle quelle (comme dans la case à l'écran). Les caractères hors de la table WinAnsi (✓, émojis…)
+  deviennent « ? ».
+- Même PDF, octet pour octet, sur Windows et sur iPad (test « Export PDF identique à Windows »).

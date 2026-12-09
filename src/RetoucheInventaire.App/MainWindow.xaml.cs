@@ -2751,6 +2751,7 @@ public sealed partial class MainWindow : Window
             if (folder is null) return;
         }
         var jpegs = new List<byte[]>();
+        var texts = new List<IReadOnlyList<TextItem>>();
 
         await RunBusyAsync(async () =>
         {
@@ -2787,6 +2788,8 @@ public sealed partial class MainWindow : Window
                 var edited = page.EndLots ? (tpl is int t && t >= 0 ? await EditedOf(_project.Pages[t]) : null) : await EditedOf(page);
                 if (edited is null) continue;
                 var final = edited;
+                // Texte de la page (sélectionnable et copiable dans le PDF), placé comme sur l'image.
+                var pageText = pdf ? TextLayer.Items(_project, plan, k, ImageExportService.TypedLines) : new List<TextItem>();
                 bool arranged = Arrangement.PageArranged(_project, plan, k);
                 if (arranged) final = await Task.Run(() => Arrangement.ComposePage(plan, k, edited, crops));
                 // Page qui garde sa forme : la photo d'origine, inchangée sauf dans les cases modifiées.
@@ -2795,15 +2798,16 @@ public sealed partial class MainWindow : Window
                     var source = await GetOrientedSourceAsync(page);
                     if (source is null) continue;
                     final = await Task.Run(() => ImageExporter.ComposeIntoSource(source, page, edited, frame));
+                    if (pdf) pageText = TextLayer.OnSource(pageText, page, source.Width, source.Height);
                 }
-                if (pdf) jpegs.Add(await ImageExportService.EncodeJpegAsync(final));
+                if (pdf) { jpegs.Add(await ImageExportService.EncodeJpegAsync(final)); texts.Add(pageText); }
                 else await ImageExportService.SaveJpegAsync(final, System.IO.Path.Combine(folder!.Path, ImageExportService.OutputName(page)));
                 done++;
             }
             if (pdf)
             {
                 SetStatus("Création du PDF…");
-                var bytes = await Task.Run(() => PdfWriter.Build(jpegs, _project.Name));
+                var bytes = await Task.Run(() => PdfWriter.Build(jpegs, _project.Name, texts));
                 await FileIO.WriteBytesAsync(pdfFile!, bytes);
             }
             int skipped = pdf && targets.Count > 1 ? _project.Pages.Count(p => p.Source != PageSource.Image) : 0;

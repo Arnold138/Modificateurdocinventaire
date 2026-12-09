@@ -163,6 +163,15 @@ export function paperColor(image, box) {
   return [mean(1), mean(2), mean(3)];
 }
 
+/** Point de la page redressée → point de la photo d'origine orientée (comme au rendu de la page). */
+export function pageToSource(page, w, h) {
+  const crop = page.Crop ?? Quad.full(w, h);
+  const W = page.Width, H = page.Height;
+  const a = (page.Skew * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a), cx = W / 2, cy = H / 2;
+  const toSource = homography(crop, W, H);
+  return (u, v) => { const du = u - cx, dv = v - cy; return toSource(cx + cos * du - sin * dv, cy + sin * du + cos * dv); };
+}
+
 /**
  * Recopie les cases modifiées de la page redressée (déjà retouchée) dans la photo d'origine.
  * Tout le reste de la photo est inchangé, pixel pour pixel.
