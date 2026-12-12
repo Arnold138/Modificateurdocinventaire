@@ -3,6 +3,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -188,6 +189,11 @@ public sealed class PageView
         Root.Children.Add(_addedLayer);
         Root.Children.Add(_inputLayer);
         Root.Children.Add(_gapLayer);
+
+        // Clic (ou appui) n'importe où dans le tableau, hors d'une case : la case la plus proche s'ouvre à la saisie
+        // (espace au-dessus du texte, entre deux lignes, bas d'une rangée…). Plus jamais de clic qui ne fait rien.
+        Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnPagePressed), false);
+        Root.RightTapped += OnPageRightTapped;
 
         _textMenu.Opening += OnTextMenuOpening;
         _inputLayer.PointerPressed += OnLockPressed;
@@ -1183,6 +1189,62 @@ public sealed class PageView
         _fieldLayer.Children.Add(tb);
     }
 
+    /// <summary>
+    /// Case à ouvrir pour un clic hors des cases : dans un tableau, une case de la même rangée (entre ses deux traits), la
+    /// plus proche, même colonne d'abord ; rangée sans ligne : aucune. Hors tableau : la plus proche à moins de 60 px.
+    /// </summary>
+    private Field? NearestField(double x, double y)
+    {
+        Arrangement.Strip? strip = null;
+        foreach (var vt in _view.Tables)
+            if (vt.ColumnXs.Count > 1 && x >= vt.ColumnXs[0] - 120 && x <= vt.ColumnXs[^1] + 4)
+                strip ??= vt.Strips.FirstOrDefault(s => y >= s.Top && y < s.Bottom);
+        Field? best = null;
+        double bestD = strip is null ? 60 : double.MaxValue;
+        foreach (var (f, tb) in _boxes)
+        {
+            if (!_place.TryGetValue(f, out var pl)) continue;
+            var box = pl.Cell.Box;
+            if (strip is not null && (box.CenterY < strip.Top || box.CenterY >= strip.Bottom)) continue;
+            double h = Math.Max(box.Height, double.IsNaN(tb.Height) ? 0 : tb.Height);
+            double dx = Math.Max(0, Math.Max(box.X - x, x - (box.X + box.Width)));
+            double dy = Math.Max(0, Math.Max(box.Y - y, y - (box.Y + h)));
+            double d = dx * 3 + dy;
+            if (d < bestD) { bestD = d; best = f; }
+        }
+        return best;
+    }
+
+    private static bool InsideTextBox(object? source)
+    {
+        for (var d = source as DependencyObject; d != null; d = VisualTreeHelper.GetParent(d))
+            if (d is TextBox or ButtonBase) return true;
+        return false;
+    }
+
+    private void OnPagePressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (MoveMode || _inputLayer.IsHitTestVisible || InsideTextBox(e.OriginalSource)) return;
+        var pt = e.GetCurrentPoint(Root);
+        if (!pt.Properties.IsLeftButtonPressed) return;
+        var f = NearestField(pt.Position.X, pt.Position.Y);
+        if (f is null || !_boxes.TryGetValue(f, out var tb)) return;
+        Trace($"clic hors case ({pt.Position.X:0},{pt.Position.Y:0}) → case {f.Id}");
+        e.Handled = true;
+        tb.Focus(FocusState.Pointer);
+        tb.SelectionStart = tb.Text.Length;
+    }
+
+    private void OnPageRightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (e.Handled || MoveMode || _inputLayer.IsHitTestVisible || InsideTextBox(e.OriginalSource)) return;
+        var p = e.GetPosition(Root);
+        var f = NearestField(p.X, p.Y);
+        if (f is null || !_place.TryGetValue(f, out var pl) || pl.Entry.Line.Cells.Count == 0) return;
+        e.Handled = true;
+        ShowLineCommands(pl.Entry.Line.Cells[0], Root, p);
+    }
+
     /// <summary>Ouverture du menu d'une case : les actions « Ligne » sont mises à jour pour cette case.</summary>
     private void OnTextMenuOpening(object? sender, object e)
     {
@@ -1464,12 +1526,18 @@ public sealed class PageView
 
     private void ShowFrame(Field f)
     {
+        // Pas de cadre de couleur autour de la case en saisie (demande des clients) : le curseur suffit.
+        _focusFrame.Visibility = Visibility.Collapsed;
+        return;
+#pragma warning disable CS0162
+
         var box = _place[f].Cell.Box;
         _focusFrame.Width = box.Width + 4;
         _focusFrame.Height = box.Height + 4;
         Canvas.SetLeft(_focusFrame, box.X - 2);
         Canvas.SetTop(_focusFrame, box.Y - 2);
         _focusFrame.Visibility = Visibility.Visible;
+#pragma warning restore CS0162
     }
 
     /// <summary>Entrée : passe à la case suivante de la même colonne (saisie d'une colonne de valeurs).</summary>

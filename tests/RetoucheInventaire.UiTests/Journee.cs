@@ -73,14 +73,14 @@ static class Journee
                 int x0 = designations.Min(r => r.Left) + 4, x1 = values.Max(r => r.Right) - 4;
                 int y0 = designations.Min(r => r.Top) + 2, y1 = designations.Max(r => r.Bottom) - 2;
                 var miss = new List<Point>(); int tot = 0;
-                for (int y = y0; y < y1; y += 9)
-                    for (int x = x0; x < x1; x += 40)
+                for (int y = y0; y < y1; y += 14)
+                    for (int x = x0; x < x1; x += 90)
                     {
                         tot++;
-                        AutomationElement? e = null;
-                        try { e = automation.FromPoint(new Point(x, y)); } catch { }
-                        if (e?.Properties.AutomationId.ValueOrDefault?.StartsWith("cell-") != true) miss.Add(new Point(x, y));
+                        Mouse.Click(new Point(x, y)); Thread.Sleep(120);
+                        if (!Focused().StartsWith("cell-")) miss.Add(new Point(x, y));
                     }
+                Mouse.Click(new Point(screen.X + 20, screen.Y + screen.Height / 2)); Thread.Sleep(600);
                 var path = Path.Combine(outDir, $"j{++shot:00}-carte-{name}.png");
                 using (var bmp = Capture.Screen().Bitmap)
                 using (var g = Graphics.FromImage(bmp))
@@ -140,7 +140,12 @@ static class Journee
             {
                 var next = Cells("col0 ajoutee").Where(e => !done.Contains(e.Properties.AutomationId) && Value(e).Length == 0 && Visible(e.BoundingRectangle))
                     .OrderBy(e => e.BoundingRectangle.Y).FirstOrDefault();
-                if (next is null) { Wheel(-3); scrolls++; if (Cells("col0 ajoutee").All(e => Value(e).Length > 0 || done.Contains(e.Properties.AutomationId))) break; continue; }
+                if (next is null)
+                {
+                    Wheel(-3); scrolls++;
+                    if (!Cells("col0 ajoutee").Any(e => !done.Contains(e.Properties.AutomationId) && Value(e).Length == 0)) break;
+                    continue;
+                }
                 string id = next.Properties.AutomationId;
                 done.Add(id);
                 var r = next.BoundingRectangle;

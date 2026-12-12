@@ -64,6 +64,27 @@ export class PageView {
       this.cb.onLineMenu?.(this, target, { x: e.clientX, y: e.clientY });
     };
     document.addEventListener('contextmenu', this.onContext);
+    // Clic (ou appui) n'importe où dans le tableau, hors d'une case : la case la plus proche s'ouvre à la saisie
+    // (espace au-dessus du texte, entre deux lignes, bas d'une rangée…). Même règle que Windows.
+    const outside = (e) => !e.target.closest('input, textarea, button, .lockpad, .grip, .handle') && !this.moveMode;
+    this.root.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !outside(e)) return;
+      const f = this.nearestField(e.clientX, e.clientY);
+      if (!f) return;
+      e.preventDefault();
+      const input = this.inputs.get(f);
+      input.focus();
+      const n = input.value.length;
+      try { input.setSelectionRange(n, n); } catch { /* champ numérique */ }
+    });
+    this.root.addEventListener('contextmenu', (e) => {
+      if (!outside(e)) return;
+      const f = this.nearestField(e.clientX, e.clientY);
+      if (!f) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.cb.onLineMenu?.(this, f, { x: e.clientX, y: e.clientY });
+    });
     this.build();
   }
 
@@ -591,6 +612,30 @@ export class PageView {
       box.style[k] = input.style[k] || getComputedStyle(input)[k];
     box.classList.toggle('multi', isMultiline(f));
     box.innerHTML = colorRuns(f).map((r) => `<span style="color:${textColor(r.color)}">${escapeHtml(f.Text.slice(r.start, r.end))}</span>`).join('');
+  }
+
+  /** Case à ouvrir pour un clic hors des cases (même règle que Windows). */
+  nearestField(cx, cy) {
+    const r = this.root.getBoundingClientRect();
+    const s = r.width / this.view.width || 1;
+    const x = (cx - r.left) / s, y = (cy - r.top) / s;
+    // Dans un tableau : une case de la même rangée (entre ses deux traits) ; rangée sans ligne : aucune (même règle que Windows).
+    let strip = null;
+    for (const vt of this.view.tables) {
+      const xs = vt.ColumnXs;
+      if (!strip && xs?.length > 1 && x >= xs[0] - 120 && x <= xs[xs.length - 1] + 4) strip = (vt.strips ?? []).find((t) => y >= t.top && y < t.bottom) ?? null;
+    }
+    let best = null, bestD = strip ? Infinity : 60;
+    for (const [f, input] of this.inputs) {
+      const b = this.place.get(f)?.box;
+      if (!b) continue;
+      if (strip && (b.Y + b.Height / 2 < strip.top || b.Y + b.Height / 2 >= strip.bottom)) continue;
+      const h = Math.max(b.Height, input.offsetHeight || 0);
+      const dx = Math.max(0, b.X - x, x - (b.X + b.Width)), dy = Math.max(0, b.Y - y, y - (b.Y + h));
+      const d = dx * 3 + dy;
+      if (d < bestD) { bestD = d; best = f; }
+    }
+    return best;
   }
 
   /** Morceau sélectionné dans la case (vide : toute la case). */

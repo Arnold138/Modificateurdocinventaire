@@ -116,7 +116,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 /* Champs posés sur la page */
 .field { position: absolute; margin: 0; border: 0; border-radius: 0; padding: 0; outline: none; color: #000; background: transparent;
   -webkit-appearance: none; appearance: none; white-space: nowrap; -webkit-user-select: text; user-select: text; caret-color: #000; }
-.field:focus { outline: 2px solid var(--accent); outline-offset: 1px; z-index: 2; }
+.field:focus { outline: none; z-index: 2; }
 .badge { position: absolute; width: 24px; height: 24px; border-radius: 12px; color: #fff; font: bold 14px/24px system-ui, sans-serif; text-align: center; }
 .lockzone { position: absolute; background: rgba(255,140,0,.18); border: 2px dashed var(--warn); font-size: 16px; padding: 2px 4px; }
 .lockzone.rubber { border-style: solid; }
@@ -152,7 +152,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 /* Rangée ajoutée ou séparée : repère bref */
 .rowflash { position: absolute; pointer-events: none; border-radius: 4px; box-shadow: 0 0 0 3px var(--accent); background: var(--accent-soft); opacity: 0; animation: rowflash 1.8s ease-out; }
 @keyframes rowflash { 0% { opacity: .9; } 70% { opacity: .6; } 100% { opacity: 0; } }
-.field.computed:focus { outline-color: #107c10; }
+.field.computed:focus { outline: none; }
 .pill { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 22px; background: var(--accent-soft); color: var(--accent); font-weight: 600; white-space: nowrap; }
 .pill svg { width: 20px; height: 20px; }
 
