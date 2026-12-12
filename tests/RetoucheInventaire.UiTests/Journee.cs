@@ -60,7 +60,7 @@ static class Journee
             }
             string Status() => window.FindFirstDescendant(cf => cf.ByAutomationId("StatusText"))?.Name ?? "";
             var screen = window.BoundingRectangle;
-            bool Visible(Rectangle r) => r.Height > 4 && r.Top > screen.Top + 150 && r.Bottom < screen.Bottom - 20;
+            bool Visible(Rectangle r) => r.Height > 4 && r.Top > screen.Top + 275 && r.Bottom < screen.Bottom - 60;
             Point Center(Rectangle r) => new(r.X + Math.Min(60, r.Width / 2), r.Y + r.Height / 2);
             void Wheel(int notches) { var c = new Point(screen.X + screen.Width / 2, screen.Y + screen.Height / 2); Mouse.MoveTo(c); Mouse.Scroll(notches); Thread.Sleep(700); }
 
@@ -71,7 +71,8 @@ static class Journee
                 var values = Cells("col").Select(e => e.BoundingRectangle).Where(Visible).ToList();
                 if (designations.Count == 0) { Console.WriteLine("carte : aucune case visible"); return; }
                 int x0 = designations.Min(r => r.Left) + 4, x1 = values.Max(r => r.Right) - 4;
-                int y0 = designations.Min(r => r.Top) + 2, y1 = designations.Max(r => r.Bottom) - 2;
+                // Jamais dans la barre de la page (Retirer…, Ajouter une page) ni dans la barre d'outils : seulement la page.
+                int y0 = Math.Max(designations.Min(r => r.Top) + 2, screen.Top + 275), y1 = Math.Min(designations.Max(r => r.Bottom) - 2, screen.Bottom - 60);
                 var miss = new List<Point>(); int tot = 0;
                 for (int y = y0; y < y1; y += 14)
                     for (int x = x0; x < x1; x += 90)
@@ -143,7 +144,10 @@ static class Journee
                 if (next is null)
                 {
                     Wheel(-3); scrolls++;
-                    if (!Cells("col0 ajoutee").Any(e => !done.Contains(e.Properties.AutomationId) && Value(e).Length == 0)) break;
+                    var all = Cells("col0 ajoutee");
+                    var left = all.Where(e => !done.Contains(e.Properties.AutomationId) && Value(e).Length == 0).ToList();
+                    Console.WriteLine($"défilement {scrolls} : {all.Length} cases ajoutées, {left.Count} vides restantes, la 1re à {(left.Count > 0 ? left[0].BoundingRectangle.ToString() : "-")}");
+                    if (left.Count == 0) break;
                     continue;
                 }
                 string id = next.Properties.AutomationId;
