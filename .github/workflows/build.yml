@@ -157,10 +157,16 @@ jobs:
         run: |
           dotnet build tests/RetoucheInventaire.Core.Tests -c Release -v q
           tests/RetoucheInventaire.Core.Tests/bin/Release/net10.0/RetoucheInventaire.Core.Tests.exe make-inventaire "$RUNNER_TEMP/essai.inventaire"
+          tests/RetoucheInventaire.Core.Tests/bin/Release/net10.0/RetoucheInventaire.Core.Tests.exe make-inventaire-simple "$RUNNER_TEMP/journee.inventaire"
       - name: Le robot utilise l'application (souris, clic droit, glisser)
         shell: pwsh
         run: |
           dotnet run --project tests/RetoucheInventaire.UiTests -c Release -- "$PWD\appli\RetoucheInventaire.exe" "$env:RUNNER_TEMP\essai.inventaire" "$PWD\captures"
+      - name: Journée de travail d'un client (50 lignes, écrire dans chacune, pavé, suppressions, carte des clics)
+        if: always()
+        shell: pwsh
+        run: |
+          dotnet run --project tests/RetoucheInventaire.UiTests -c Release -- "$PWD\appli\RetoucheInventaire.exe" "$env:RUNNER_TEMP\journee.inventaire" "$PWD\captures" journee
       - uses: actions/upload-artifact@v4
         if: always()
         with:

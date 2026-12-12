@@ -1139,6 +1139,9 @@ public sealed class PageView
             tb.InputScope = scope;
         }
         _boxes[f] = tb;
+        // Robot d'essai : chaque case se retrouve (colonne, ligne ajoutée ou non).
+        AutomationProperties.SetAutomationId(tb, "cell-" + f.Id);
+        AutomationProperties.SetName(tb, $"col{f.Column}" + (Rows.AddedRowOf(_place[f].Entry.Page, line) != null ? " ajoutee" : ""));
         Layout(tb, f);
         if (multi) tb.Loaded += (_, _) => { if (_boxes.TryGetValue(f, out var cur) && cur == tb) Layout(tb, f); };
         ApplyVisual(tb, f, focused: false);

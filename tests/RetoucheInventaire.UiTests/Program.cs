@@ -17,6 +17,7 @@ using RetoucheInventaire.Core.Model;
 using RetoucheInventaire.Core.Storage;
 
 string exe = args[0], file = Path.GetFullPath(args[1]), outDir = args[2];
+if (args.Length > 3 && args[3] == "journee") return Journee.Run(exe, file, outDir);
 Directory.CreateDirectory(outDir);
 int failures = 0;
 void Check(bool ok, string what) { Console.WriteLine((ok ? "OK    " : "ÉCHEC ") + what); if (!ok) failures++; }

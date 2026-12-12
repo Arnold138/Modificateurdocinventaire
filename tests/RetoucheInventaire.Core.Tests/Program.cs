@@ -279,6 +279,25 @@ if (args.Length > 0 && args[0] == "stress-fixtures")
     for (int k = 0; k < project.Pages.Count; k++) Pgm.Write(Path.Combine(args[1], $"p{k + 1}.pgm"), Fixtures.Load(project.Pages[k].Id).Image);
     return 0;
 }
+if (args.Length > 0 && args[0] == "make-inventaire-simple")
+{
+    // Projet pour la « journée de travail » du robot Windows : pages de test, cases de lot créées, rien de rangé.
+    var project = new InventoryProject { Name = "journee" };
+    var sources = new Dictionary<string, byte[]>();
+    foreach (var n in new[] { "page5", "page1" })
+    {
+        var pg = Fixtures.Analyze(n);
+        pg.SourceEntry = $"sources/{n}.jpg";
+        sources[pg.SourceEntry] = File.ReadAllBytes(Path.Combine(Fixtures.Dir, n + ".jpg"));
+        project.Pages.Add(pg);
+    }
+    Lots.SetTables(project, project.Pages.SelectMany(pg => Lots.LotTables(pg).Where(x => Lots.DefaultChoice(project, x.Table)).Select(x => x.Table)).ToHashSet());
+    Lots.CreateEmpty(project);
+    Lots.FillAutomatically(project);
+    RetoucheInventaire.Core.Storage.ProjectStore.Save(args[1], project, sources);
+    Console.WriteLine($"{args[1]} : {project.Pages.Count} pages, {Lots.ObjectLines(project).Count()} objets.");
+    return 0;
+}
 if (args.Length > 0 && args[0] == "make-inventaire")
 {
     // Projet .inventaire pour l'essai de l'interface Windows (tests/RetoucheInventaire.UiTests) : pages de test,
