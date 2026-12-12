@@ -413,13 +413,16 @@ public sealed partial class MainWindow : Window
         var page = _project.Pages[_index];
         UpdateCommands();
         if (flat != null) Remember(_flats, page, flat, 3);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         Replan();
+        long tPlan = clock.ElapsedMilliseconds;
         if (_project.Pages.Count == 0) { _index = 0; UpdateCommands(); return; }
         if (!_project.Pages.Contains(page)) page = _project.Pages[Math.Clamp(_index, 0, _project.Pages.Count - 1)];
         _index = _project.Pages.IndexOf(page);
         if (page.Source == PageSource.Image && !_flats.ContainsKey(page)) SetStatus($"Ouverture de la page {_index + 1}…");
         int k = _index;
         var display = await DisplayOfAsync(k);
+        long tImage = clock.ElapsedMilliseconds;
         if (CurrentPage != page) return; // l'utilisateur a déjà changé de page
 
         var title = new TextBlock { FontSize = 15, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7,
@@ -587,8 +590,10 @@ public sealed partial class MainWindow : Window
         view.SetLockMode(LockToggle.IsChecked == true);
         view.SetMoveMode(MoveToggle.IsChecked == true);
         _view = view;
+        long tView = clock.ElapsedMilliseconds;
         PagesPanel.Children.Add(header);
         PagesPanel.Children.Add(view.Host);
+        PageView.Trace($"temps affichage page {k + 1} : plan {tPlan} ms, image {tImage - tPlan} ms, cases {tView - tImage} ms");
         if (!keepScroll)
             SetStatus(page.Source == PageSource.Image
                 ? "Touchez une case pour la corriger ; l'original s'affiche en loupe au-dessus."
@@ -2566,6 +2571,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private async Task GuardAsync(string what, Func<Task> work)
     {
+        var clock0 = System.Diagnostics.Stopwatch.StartNew();
         string snap = Snapshot();
         int undo = _undo.Count;
         string? outer = _guardLabel;
@@ -2576,11 +2582,15 @@ public sealed partial class MainWindow : Window
         List<string> broken = [];
         _guardLabel = what;
         _guardDepth++;
+        PageView.Trace($"temps avant « {what} » (copie + contrôle) : {clock0.ElapsedMilliseconds} ms");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             await work();
+            long tWork = clock.ElapsedMilliseconds;
             // L'action s'est faite : la mise en page est contrôlée. Un seul problème nouveau et tout est annulé.
             broken = CheckLayout(before);
+            PageView.Trace($"temps action « {what} » : {tWork} ms + contrôle {clock.ElapsedMilliseconds - tWork} ms");
         }
         catch (Exception ex) { failure = ex; }
         finally { _guardLabel = outer; _guardDepth--; }

@@ -699,6 +699,7 @@ public sealed class PageView
         tb.ContextFlyout = null;
         tb.ContextRequested += (_, e) => { e.Handled = true; if (line.Cells.Count > 0) ShowLineCommands(line.Cells[0], tb); };
         _lotBoxes[line] = tb;
+        AutomationProperties.SetAutomationId(tb, "lot-" + (line.Cells.FirstOrDefault()?.Id ?? ""));
         // Toute la case de lot (même au-dessus ou en dessous du numéro) : clic droit, et le numéro se glisse à la souris.
         if (Lots.LotZone(entry) is { } zone)
         {
@@ -867,6 +868,7 @@ public sealed class PageView
                 Content = new FontIcon { Glyph = has ? "" : "", FontSize = 16, Foreground = has ? TrashInk : strong ? Accent : AddInk },
             };
             ToolTipService.SetToolTip(button, has ? "Pas un objet : retirer cette case" : "Ajouter une case de lot sur cette ligne");
+            AutomationProperties.SetName(button, has ? "Retirer la case de lot" : "Ajouter une case de lot");
             Canvas.SetLeft(button, GutterWidth - 6 - 42);
             Canvas.SetTop(button, b.CenterY - h / 2);
             var target = line;

@@ -128,6 +128,24 @@ static class Journee
                 Check(after != null && Value(after).StartsWith("Ensemble de bureau"), "pavé enregistré dans la case");
             }
 
+            // 1 bis. Fluidité : 5 fois « + » d'une case de lot, temps entre le clic et la case prête à taper.
+            var waits = new List<long>();
+            for (int k = 0; k < 5; k++)
+            {
+                var plusLot = window.FindAllDescendants(cf => cf.ByName("Ajouter une case de lot")).Where(e => Visible(e.BoundingRectangle)).OrderBy(e => e.BoundingRectangle.Y).FirstOrDefault();
+                if (plusLot is null) { Log("pas de « + » de case de lot visible"); break; }
+                var sw = Stopwatch.StartNew();
+                Mouse.Click(Center(plusLot.BoundingRectangle));
+                while (sw.ElapsedMilliseconds < 15000 && !Focused().StartsWith("lot-")) Thread.Sleep(30);
+                waits.Add(sw.ElapsedMilliseconds);
+                Log($"« + » case de lot {k + 1} : prête à taper en {sw.ElapsedMilliseconds} ms (focus {Focused()})");
+                Keyboard.Type($"{70 + k}");
+                Keyboard.Press(VirtualKeyShort.ESCAPE);
+                Thread.Sleep(800);
+            }
+            if (waits.Count > 0) Log($"« + » case de lot : moyenne {waits.Average():0} ms, max {waits.Max()} ms");
+            Shot("cases-de-lot");
+
             // 2. 50 lignes ajoutées sous la 2e désignation : clic droit › Ajouter des lignes… › 50 › Ajouter.
             var anchor = Cells("col0").Where(e => Value(e).Length > 3 && Visible(e.BoundingRectangle)).OrderBy(e => e.BoundingRectangle.Y).Skip(1).FirstOrDefault();
             Check(anchor != null, "ligne d'appui pour ajouter des lignes");
@@ -229,7 +247,12 @@ static class Journee
         {
             try { app.Close(); Thread.Sleep(1500); if (!app.HasExited) app.Kill(); } catch { }
         }
-        if (File.Exists(trace)) Console.WriteLine("--- trace (fin) ---\n" + string.Join("\n", File.ReadAllLines(trace).TakeLast(80)));
+        if (File.Exists(trace))
+        {
+            var lines = File.ReadAllLines(trace);
+            Console.WriteLine("--- temps (trace) ---\n" + string.Join("\n", lines.Where(l => l.Contains(" temps ")).Take(80)));
+            try { File.WriteAllLines(Path.Combine(outDir, "temps-journee.txt"), lines.Where(l => l.Contains(" temps "))); } catch { }
+        }
         Console.WriteLine(failures == 0 ? "Journée de travail : tout est bon." : $"Journée de travail : {failures} échec(s).");
         return failures == 0 ? 0 : 1;
     }

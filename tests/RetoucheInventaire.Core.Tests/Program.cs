@@ -334,6 +334,31 @@ if (args.Length > 0 && args[0] == "plan-dump")
 if (args.Length > 0 && args[0] == "lotword") { foreach (var w in args.Skip(1)) Console.WriteLine(w + " -> " + (RetoucheInventaire.Core.Model.Lots.LotWord(w) ?? "null")); return 0; }
 if (args.Length > 0 && args[0] == "stress-scenario") return Stress.Scenario(args[1], args[2], args[3]);
 if (args.Length > 0 && args[0] == "stress-replay") return Stress.Replay(args[1], args[2], args[3], args[4]);
+if (args.Length > 0 && args[0] == "perf")
+{
+    // Temps des étapes d'une action de l'application (projet de banc) : où passe le temps ?
+    var project = System.Text.Json.JsonSerializer.Deserialize<InventoryProject>(File.ReadAllText(args[1]), RetoucheInventaire.Core.Storage.ProjectStore.Json)!;
+    void T(string what, Action a, int n = 5)
+    {
+        a();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        for (int k = 0; k < n; k++) a();
+        Console.WriteLine($"{what,-40} {sw.Elapsed.TotalMilliseconds / n,8:0.0} ms");
+    }
+    Console.WriteLine($"{project.Pages.Count} pages, {project.Pages.Sum(p => p.AllLines().Count())} lignes");
+    string json = "";
+    T("Snapshot (JSON du projet)", () => json = System.Text.Json.JsonSerializer.Serialize(project, RetoucheInventaire.Core.Storage.ProjectStore.Json));
+    Console.WriteLine($"  taille JSON : {json.Length / 1024} Ko");
+    T("RestorePoints.Pack", () => RetoucheInventaire.Core.Storage.RestorePoints.Pack(json));
+    T("Integrity.Check (tout le projet)", () => Integrity.Check(project));
+    T("Lots.SetNarrowing", () => Lots.SetNarrowing(project));
+    RetoucheInventaire.Core.Export.Arrangement.Plan plan = RetoucheInventaire.Core.Export.Arrangement.Build(project);
+    T("Arrangement.Build", () => plan = RetoucheInventaire.Core.Export.Arrangement.Build(project));
+    T("Totals.Recompute", () => Totals.Recompute(project, plan));
+    T("Arrangement.ViewOf (une page)", () => RetoucheInventaire.Core.Export.Arrangement.ViewOf(project, plan, 0));
+    T("Arrangement.SyncEndPages", () => RetoucheInventaire.Core.Export.Arrangement.SyncEndPages(project));
+    return 0;
+}
 if (args.Length > 0 && args[0] == "replay")
 {
     // Rejoue sur un vrai projet .inventaire la suite d'actions de l'écran Windows (diagnostic).
