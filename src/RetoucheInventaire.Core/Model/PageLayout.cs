@@ -89,8 +89,32 @@ public static class PageLayout
                 if (!f.Ink.IsEmpty) f.Ink = f.Ink with { Y = f.Ink.Y + delta };
             }
         }
-        foreach (var b in page.Inserts) if (b.At >= at) b.At += delta;
+        // Bandes : vers le bas, celles à partir de at descendent ; vers le haut (rangées retirées [at, at - delta[), celles
+        // sous at remontent sans jamais passer au-dessus de at, et une bande posée juste à at y reste (avant, une 2e réduction
+        // au même endroit remontait la 1re au milieu du texte du dessus : l'en-tête était coupé).
+        foreach (var b in page.Inserts)
+            if (delta >= 0 ? b.At >= at : b.At > at) b.At = (int)Moved(b.At, at, delta);
         page.Height += delta;
+    }
+
+    /// <summary>Ordonnée d'une bande décalée : vers le haut, jamais au-dessus de <paramref name="at"/>.</summary>
+    private static double Moved(double v, int at, int delta) => delta >= 0 ? v + delta : Math.Max(at, v + delta);
+
+    /// <summary>
+    /// Ordonnée hors des bandes déjà insérées : une bande posée au milieu d'une autre (un filet « Séparer ici » dans un
+    /// écart agrandi, par ex.) s'affichait au bout de celle-ci, loin de sa rangée (filet décalé de la case de lot, trait
+    /// manquant) ; elle va au bord le plus proche.
+    /// </summary>
+    public static int OutsideBands(Page page, int y)
+    {
+        bool again = true;
+        for (int n = 0; again && n < 50; n++)
+        {
+            again = false;
+            foreach (var b in page.Inserts)
+                if (b.Height > 0 && y > b.At && y < b.At + b.Height) { y = (y - b.At) * 2 < b.Height ? b.At : b.At + b.Height; again = true; }
+        }
+        return y;
     }
 
     /// <summary>
@@ -99,6 +123,7 @@ public static class PageLayout
     /// </summary>
     public static InsertedBand InsertBand(Page page, int at, List<BandPart> parts, string kind)
     {
+        at = OutsideBands(page, at);
         int height = parts.Sum(p => p.Height);
         ShiftBelow(page, at, height);
         var band = new InsertedBand { Kind = kind, At = at, Height = height, Parts = parts };
@@ -201,6 +226,50 @@ public static class PageLayout
     /// <summary>Suite des rangées de la page agrandie, de haut en bas.</summary>
     public static List<Piece> Pieces(Page page) => Pieces(page, BaseHeight(page));
 
+    /// <summary>
+    /// Bandes dans l'ordre de la page ; une bande posée au milieu d'une autre (projets d'une version précédente) coupe
+    /// celle-ci en deux : elle s'affiche à sa place, là où sont sa rangée et sa case de lot (avant : au bout de l'autre
+    /// bande, filet décalé ou manquant).
+    /// </summary>
+    private static List<InsertedBand> FlatBands(Page page)
+    {
+        var list = page.Inserts.OrderBy(b => b.At).ToList();
+        for (int n = 0; n < 200; n++)
+        {
+            (InsertedBand O, InsertedBand B)? hit = null;
+            foreach (var o in list)
+            {
+                if (o.Skip > 0 || o.Height <= 0) continue;
+                var b = list.FirstOrDefault(x => x.Skip <= 0 && x.Height > 0 && x.At > o.At && x.At < o.At + o.Height);
+                if (b is not null) { hit = (o, b); break; }
+            }
+            if (hit is null) return list;
+            var (oo, bb) = hit.Value;
+            int k = bb.At - oo.At, acc = 0;
+            var p1 = new List<BandPart>(); var p2 = new List<BandPart>();
+            foreach (var p in oo.Parts)
+            {
+                int h = Math.Max(0, p.Height);
+                if (acc + h <= k) p1.Add(p);
+                else if (acc >= k) p2.Add(p);
+                else
+                {
+                    int a = k - acc;
+                    p1.Add(Part(p, p.Src, a));
+                    p2.Add(Part(p, p.Gap ? p.Src : p.Src + a, h - a));
+                }
+                acc += h;
+            }
+            var o1 = new InsertedBand { Id = oo.Id, Kind = oo.Kind, At = oo.At, Height = k, Parts = p1 };
+            var o2 = new InsertedBand { Id = oo.Id, Kind = oo.Kind, At = bb.At + bb.Height, Height = oo.Height - k, Parts = p2 };
+            list = [.. list.Where(x => x != oo).Append(o1).Append(o2).OrderBy(x => x.At)];
+        }
+        return list;
+
+        static BandPart Part(BandPart p, int src, int h) =>
+            new() { Src = src, Height = h, Gap = p.Gap, Span = p.Span, Cols = p.Cols, X0 = p.X0, X1 = p.X1, Straight = p.Straight };
+    }
+
     public static List<Piece> Pieces(Page page, int baseHeight)
     {
         var extras = new List<(int At, int Height, int X0, int X1)>();
@@ -216,7 +285,7 @@ public static class PageLayout
         int Above(int y) => extras.Where(e => e.At < y).Sum(e => e.Height);
         var seq = new List<Piece>();
         int src = 0, inserted = 0;
-        foreach (var b in page.Inserts.OrderBy(b => b.At))
+        foreach (var b in FlatBands(page))
         {
             int until = Math.Min(baseHeight, Math.Max(src, b.At - Above(b.At) - inserted));
             if (until > src) seq.Add(new Piece(src, until - src));

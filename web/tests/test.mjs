@@ -15,13 +15,13 @@ import { parseDelimited, buildDataPage } from '../core/importers.js';
 import { packProject, unpackProject } from '../core/store.js';
 import { numberLots, setLot, resyncLots, clearLots, lotsActive, objectLines, repairName, removeLot, addLot, canAddLot, createEmptyLots, fillLotsAutomatically } from '../core/lots.js';
 import { drawLotColumns, frames, framedRows } from '../core/lotcolumn.js';
-import { setExtra, stretch, extraFor } from '../core/layout.js';
+import { setExtra, stretch, extraFor, toBase, shiftBelow } from '../core/layout.js';
 import { toggleStrike, isStruck, adjustStrikes, setColor, colorRuns } from '../core/strikes.js';
 import { planArrangement, composePage, unitCrop, viewOf, pageArranged, syncEndPages, cutY } from '../core/arrange.js';
 import { Rect } from '../core/geometry.js';
 import { recomputeTotals, parseAmount, formatAmount } from '../core/totals.js';
 import { isZeroLot } from '../core/lots.js';
-import { forgetTrims } from '../core/rows.js';
+import { forgetTrims, rowGaps, setGap } from '../core/rows.js';
 import { insertBand } from '../core/layout.js';
 import { copyLine, splitAt, splitTypedText, removeAddedRow, canCopyLine, canSplit, addedRowOf, addBlankLine, splitBelow, canSplitBelow, addTotalLine, lastObjectLine, rowTrimOf, trimRow, untrimRow, trimsOf } from '../core/rows.js';
 import { lotTables, tableHasObjects, setLotTables } from '../core/lots.js';
@@ -1187,6 +1187,27 @@ test('Ligne vide jamais cachée ni perdue (bande sous le texte, lignes rangées 
   const gone = new Set(plan.units.filter((u) => u.kind === 'deleted').flatMap((u) => u.lines));
   const lost = page.Tables.flatMap((t) => t.Rows.flatMap((r) => r.Lines)).filter((l) => !l.Deleted && !gone.has(l) && l.Cells.length && seen.get(l) !== 1);
   eq(0, lost.length, 'aucune ligne disparue de l\'écran');
+});
+
+test('« Séparer ici » dans un écart agrandi : filet à sa rangée ; ancien projet affiché à sa place', () => {
+  const page = fromPages(['page1']).Pages[0];
+  const row = page.Tables.flatMap((t) => t.Rows).filter((r) => r.Lines.filter((l) => l.Cells.length).length >= 2).sort((x, y) => y.Lines.length - x.Lines.length)[0];
+  const b = row.Lines[1];
+  const gap = rowGaps(page, b).find((g) => g.kind === 'mid');
+  check(setGap(page, gap.line, gap.key, gap.h + 30), 'écart agrandi');
+  const space = page.Inserts.find((x) => x.Kind === 'Space');
+  check(splitAt(page, b), 'séparé');
+  const split = page.Inserts.find((x) => x.Kind === 'Split');
+  check(!(split.At > space.At && split.At < space.At + space.Height), `filet hors de l'écart (${split.At} / ${space.At}+${space.Height})`);
+  const t = page.Tables.find((x) => x.Rows.some((r) => r.Inserted === split.Id));
+  const r1 = t.Rows.findIndex((r) => r.Inserted === split.Id);
+  eq(split.At, cutY(t.RowYs[r1]), 'rangée au filet');
+  eq(split.Parts[0].Src + 1, toBase(page, split.At + 1), 'filet affiché à sa rangée');
+  const old = { Id: 'old', Kind: 'Split', At: space.At + Math.trunc(space.Height / 2), Height: 5, Parts: [{ Src: split.Parts[0].Src, Height: 5 }] };
+  shiftBelow(page, old.At, 5);
+  page.Inserts.push(old);
+  eq(old.Parts[0].Src + 1, toBase(page, old.At + 1), 'filet d\'un ancien projet affiché à sa place');
+  check(toBase(page, old.At - 1) === null && toBase(page, old.At + 5) === null, 'écart de part et d\'autre');
 });
 
 test('Numéro de lot trop long : Synchroniser ne plante plus', () => {

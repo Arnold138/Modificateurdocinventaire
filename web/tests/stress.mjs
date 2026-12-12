@@ -718,6 +718,13 @@ function run(op, x, args) {
     if (tb && rr !== undefined) console.log(`#${ops.length} ${op} ${JSON.stringify(t)} ${JSON.stringify(args).slice(0, 60)} | r${rr} ${tb.RowYs[rr].toFixed(0)}-${tb.RowYs[rr + 1].toFixed(0)} ` + tb.Rows[rr].Lines.map((l) => `[${l.Deleted ? 'X' : ''}${hasLotCell(l) ? 'L' : ''} ${l.Cells[0].Box.Y.toFixed(0)}+${l.Cells[0].Box.Height.toFixed(0)} x${l.Extra ?? 0}@${(l.ExtraAt ?? 0).toFixed?.(0)} « ${firstText(l).slice(0, 10)} »]`).join(' '));
   }
   let plan;
+  if (process.env.RULETRACE && gapsById0) {
+    const pl = after(), imgs = renderAll(pl), g = ruleGaps(pl, imgs);
+    if (process.env.RULEDUMP && process.env.RULEDUMP.split(',').map(Number).includes(ops.length)) imgs.forEach((im, k) => im && writePgm(`/tmp/rd-${ops.length}-p${k + 1}.pgm`, im));
+    const tot = g.reduce((s, x, k) => s + (pages()[k].EndLots ? 0 : x.h + x.v), 0);
+    if (tot !== (run.lastTot ?? -1)) console.log(`#${ops.length} ${op} ${JSON.stringify(t)} ${JSON.stringify(args).slice(0, 80)} → manquants ${tot} ` + g.map((x, k) => `p${k + 1}:${x.v}/${x.h} ${x.where.join(';')}`).filter((s) => !/:0\/0/.test(s)).join(' | '));
+    run.lastTot = tot;
+  }
   try { plan = lastPlan = after(); check(ops.length, op, beforeLots, plan); if (PIXEL > 0 && ops.length % PIXEL === 0) pixelCheck(ops.length, op); } catch (e) { fail(ops.length, `${op} (après) : ERREUR ${e.message}\n${e.stack?.split('\n').slice(1, 4).join('\n')}`); }
   return plan;
 }

@@ -206,10 +206,10 @@ public static class Rows
         if (capped) parts[^1].Height = want;
         else if (pad > 0 && longest is not null && src0 == line) // rangée modèle : exactement sa hauteur
             parts.Add(new BandPart { Src = longest.Src, Height = pad, Gap = true, Span = span, Cols = cols, X0 = x0, X1 = x1 });
-        int y = Arrangement.CutY(t.RowYs[above ? r : r + 1]);
         // Cases de la ligne, relevées avant que la bande ne décale la page.
         var src = src0.Cells.Select(f => (F: f, B: PageLayout.BaseBox(src0, f), Ink: f.Ink)).ToList();
-        var band = PageLayout.InsertBand(page, y, parts, "Copy");
+        var band = PageLayout.InsertBand(page, Arrangement.CutY(t.RowYs[above ? r : r + 1]), parts, "Copy");
+        int y = band.At;
         // Ligne recopiée : mêmes cases, posées dans la nouvelle rangée (même place par rapport à leur rangée ; ligne vide
         // réduite : au milieu de sa rangée).
         int dy = capped ? y + Arrangement.Filet + padV - boxTop : y + Arrangement.Filet - top;
@@ -292,7 +292,7 @@ public static class Rows
         var band = PageLayout.InsertBand(page, y, FiletOf(page, filetTop), "Split");
         var moved = row.Lines.Skip(i).ToList();
         row.Lines.RemoveRange(i, moved.Count);
-        t.RowYs.Insert(r + 1, y + Arrangement.Cut);
+        t.RowYs.Insert(r + 1, band.At + Arrangement.Cut);
         t.Rows.Insert(r + 1, new Row { Lines = moved, Inserted = band.Id });
         OrderInsert(t, r + 1, r);
         RowBounds(t);
@@ -406,7 +406,8 @@ public static class Rows
         RectD? r = null;
         foreach (var c in l.Cells)
         {
-            if (string.IsNullOrWhiteSpace(c.Text)) continue;
+            // Case vide mais encre sur le scan (écriture pas lue) : son encre compte aussi, on ne la coupe jamais.
+            if (string.IsNullOrWhiteSpace(c.Text) && (c.IsModified || c.Ink.IsEmpty)) continue;
             var b = !c.IsModified && !c.Ink.IsEmpty ? c.Ink : PageLayout.BaseBox(l, c);
             r = r is { } x ? x.Union(b) : b;
         }

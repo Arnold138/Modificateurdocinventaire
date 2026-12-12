@@ -1282,6 +1282,33 @@ public static class Tests
         Check(problems.Keys.All(k => !k.StartsWith("invisible")), "aucune ligne disparue de l'écran : " + string.Join(" ; ", problems.Values.Take(3)));
     }
 
+    /// <summary>
+    /// « Séparer ici » dans un écart agrandi : le filet est posé à sa rangée (pas au bout de l'écart) ; projet d'une version
+    /// précédente où il était au milieu de l'écart : affiché à sa place, là où sont sa rangée et sa case de lot.
+    /// </summary>
+    public static void T_Filet_dans_un_ecart_agrandi()
+    {
+        var page = Fixtures.Analyze("page1");
+        var row = page.Tables.SelectMany(t => t.Rows).Where(r => r.Lines.Count(l => l.Cells.Count > 0) >= 2).OrderByDescending(r => r.Lines.Count).First();
+        var b = row.Lines[1];
+        var gap = Rows.RowGaps(page, b).First(g => g.Kind == "mid");
+        Check(Rows.SetGap(page, gap.Line, gap.Key, gap.H + 30), "écart agrandi");
+        var space = page.Inserts.Single(x => x.Kind == "Space");
+        Check(Rows.Split(page, b), "séparé");
+        var split = page.Inserts.Single(x => x.Kind == "Split");
+        Check(!(split.At > space.At && split.At < space.At + space.Height), $"filet hors de l'écart ({split.At} / {space.At}+{space.Height})");
+        var t = page.Tables.First(x => x.Rows.Any(r => r.Inserted == split.Id));
+        int r1 = t.Rows.FindIndex(r => r.Inserted == split.Id);
+        Check(Arrangement.CutY(t.RowYs[r1]) == split.At, "rangée au filet");
+        Check(PageLayout.ToBase(page, split.At + 1) == split.Parts[0].Src + 1, "filet affiché à sa rangée");
+        // Ancienne version : filet au milieu de l'écart → affiché là quand même.
+        var old = new InsertedBand { Kind = "Split", At = space.At + space.Height / 2, Height = 5, Parts = [new BandPart { Src = split.Parts[0].Src, Height = 5 }] };
+        PageLayout.ShiftBelow(page, old.At, 5);
+        page.Inserts.Add(old);
+        Check(PageLayout.ToBase(page, old.At + 1) == old.Parts[0].Src + 1, "filet d'un ancien projet affiché à sa place");
+        Check(PageLayout.ToBase(page, old.At - 1) == null && PageLayout.ToBase(page, old.At + 5) == null, "écart de part et d'autre");
+    }
+
     /// <summary>Numéro de lot trop long tapé par erreur (« 17252252252 ») : Synchroniser ne plante plus.</summary>
     public static void T_Numero_de_lot_trop_long()
     {

@@ -38,6 +38,8 @@ export function tallExtra(line) {
   return extraFor(line, f, 1 + n, f.FontSize > 0 ? f.FontSize : 12);
 }
 
+/** Ordonnée d'une bande décalée : vers le haut, jamais au-dessus de at (même règle que Windows). */
+const moved = (v, at, delta) => (delta >= 0 ? v + delta : Math.max(at, v + delta));
 const shiftRect = (r, at, delta) => {
   if (r.Y >= at) return { ...r, Y: r.Y + delta };
   if (r.Y + r.Height > at) return { ...r, Height: r.Height + delta };
@@ -64,7 +66,8 @@ export function shiftBelow(page, at, delta, self = null) {
       if (!Rect.isEmpty(f.Ink)) f.Ink = { ...f.Ink, Y: f.Ink.Y + delta };
     }
   }
-  for (const b of insertsOf(page)) if (b.At >= at) b.At += delta;
+  // Bandes : vers le haut, une bande posée juste à at y reste, les autres ne passent jamais au-dessus (même règle que Windows).
+  for (const b of insertsOf(page)) if (delta >= 0 ? b.At >= at : b.At > at) b.At = moved(b.At, at, delta);
   page.Height += delta;
 }
 
@@ -83,12 +86,27 @@ export function setExtra(page, line, extra) {
 }
 
 /**
+ * Ordonnée hors des bandes déjà insérées : une bande posée au milieu d'une autre (un filet « Séparer ici » dans un écart
+ * agrandi, par ex.) s'affichait au bout de celle-ci, loin de sa rangée (filet décalé de la case de lot, trait manquant) ;
+ * elle va au bord le plus proche (même règle que Windows).
+ */
+export function outsideBands(page, y) {
+  for (let again = true, n = 0; again && n < 50; n++) {
+    again = false;
+    for (const b of insertsOf(page))
+      if (b.Height > 0 && y > b.At && y < b.At + b.Height) { y = (y - b.At) * 2 < b.Height ? b.At : b.At + b.Height; again = true; }
+  }
+  return y;
+}
+
+/**
  * Insère une bande de hauteur Σ parts à l'ordonnée `at` : chaque morceau recopie des rangées entières de pixels
  * de l'image d'origine (`Src`, hauteur `Height`) ou, avec `Gap`, prolonge un interligne propre : filets verticaux
  * (entre X0 et X1) de la rangée la plus nette parmi [Src, Src + Span[ (voir cleanRow), papier ailleurs.
  * Tout ce qui est en dessous descend.
  */
 export function insertBand(page, at, parts, kind) {
+  at = outsideBands(page, at);
   const height = parts.reduce((s, p) => s + p.Height, 0);
   shiftBelow(page, at, height);
   const band = { Id: Math.random().toString(16).slice(2, 10), Kind: kind, At: at, Height: height, Parts: parts };
@@ -166,6 +184,40 @@ function cleanGap(page, line) {
  *  { extra, s, n, x0, x1 } bande d'interligne (filets verticaux de la rangée s prolongés) ;
  *  { gap, s, n, x0, x1 } interligne d'une bande insérée (même rendu).
  */
+/**
+ * Bandes dans l'ordre de la page ; une bande posée au milieu d'une autre (projets d'une version précédente) coupe
+ * celle-ci en deux : elle s'affiche à sa place, là où sont sa rangée et sa case de lot (avant : au bout de l'autre bande,
+ * filet décalé ou manquant). Même règle que Windows.
+ */
+function flatBands(page) {
+  let list = [...insertsOf(page)].sort((a, c) => a.At - c.At);
+  for (let n = 0; n < 200; n++) {
+    let hit = null;
+    for (const o of list) {
+      if (o.Skip || o.Height <= 0) continue;
+      const b = list.find((x) => !x.Skip && x.Height > 0 && x.At > o.At && x.At < o.At + o.Height);
+      if (b) { hit = [o, b]; break; }
+    }
+    if (!hit) return list;
+    const [o, b] = hit, k = b.At - o.At, p1 = [], p2 = [];
+    let acc = 0;
+    for (const p of o.Parts) {
+      const h = Math.max(0, p.Height);
+      if (acc + h <= k) p1.push(p);
+      else if (acc >= k) p2.push(p);
+      else {
+        const a = k - acc;
+        p1.push({ ...p, Height: a });
+        p2.push({ ...p, Height: h - a, Src: p.Gap ? p.Src : p.Src + a });
+      }
+      acc += h;
+    }
+    const o1 = { ...o, Height: k, Parts: p1 }, o2 = { ...o, At: b.At + b.Height, Height: o.Height - k, Parts: p2 };
+    list = [...list.filter((x) => x !== o), o1, o2].sort((x, y) => x.At - y.At);
+  }
+  return list;
+}
+
 export function pieces(page, baseH = baseHeight(page)) {
   const extras = [];
   for (const t of page.Tables)
@@ -179,7 +231,7 @@ export function pieces(page, baseH = baseHeight(page)) {
   const above = (y) => extras.reduce((s, e) => s + (e.at < y ? e.height : 0), 0);
   const seq = [];
   let src = 0, inserted = 0;
-  for (const b of [...insertsOf(page)].sort((a, c) => a.At - c.At)) {
+  for (const b of flatBands(page)) {
     const until = Math.min(baseH, Math.max(src, b.At - above(b.At) - inserted));
     if (until > src) seq.push({ y0: src, n: until - src });
     src = until;

@@ -271,6 +271,11 @@ Causes trouvées et corrigées (Windows et iPad, identiques) :
 - Traits du tableau des lignes recollées (Synchroniser, lots 0) : relevés sur une seule rangée de pixels (un trait pâle
   disparaissait sur toute la ligne) ; maintenant relevés comme pour les lignes ajoutées, dans la rangée même, au-dessus et
   au-dessous séparément (bord de tableau, petit tableau de page ajoutée compris).
+- Deux « Réduire la rangée » au même endroit : la 1re coupe remontait dans l'écriture du dessus (titre coupé).
+- « Séparer ici » (ou ligne ajoutée) dans un écart agrandi à la souris : le filet s'affichait au bout de l'écart, loin
+  de sa rangée (trait décalé de la case de lot, traits manquants après Synchroniser). Il est posé au bord de l'écart ; les
+  projets déjà faits ainsi s'affichent avec le filet à sa place.
+- Écriture lue à l'import mais sans texte : comptée comme du contenu de la rangée (jamais coupée).
 - Filet de sécurité de l'application : une action qui rendrait une ligne invisible, cachée sous une autre ou hors de la
   page est annulée d'elle-même (rien n'est abîmé, on continue).
 Reste : une ligne lue par-dessus une autre à l'import (écriture à la main sur deux lignes) peut être coupée par une

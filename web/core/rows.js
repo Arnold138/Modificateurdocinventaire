@@ -184,10 +184,9 @@ export function copyLine(page, line, blank = false, above = false, src = line, f
   const capped = blank && longest && src === line && bodyH + Math.max(0, pad) > want;
   if (capped) parts[parts.length - 1].Height = want;
   else if (pad > 0 && longest && src === line) parts.push({ Src: longest.Src, Height: pad, Gap: true, Span: span, Cols: cols, X0: x0, X1: x1 });
-  const y = cutY(t.RowYs[above ? r : r + 1]);
   // Cases de la ligne, relevées avant que la bande ne décale la page.
   const cells = src.Cells.map((f) => ({ f, b: baseBox(src, f), ink: f.Ink }));
-  const band = insertBand(page, y, parts, 'Copy');
+  const band = insertBand(page, cutY(t.RowYs[above ? r : r + 1]), parts, 'Copy'), y = band.At;
   // Ligne recopiée : mêmes cases, posées dans la nouvelle rangée (même place par rapport à leur rangée ; ligne vide réduite :
   // au milieu de sa rangée).
   const dy = capped ? y + FILET + padV - boxTop : y + FILET - top;
@@ -261,7 +260,7 @@ export function splitAt(page, line) {
   const filetTop = cutY(t.RowYs[r]);
   const band = insertBand(page, y, filetOf(page, filetTop), 'Split');
   const moved = row.Lines.splice(i);
-  t.RowYs.splice(r + 1, 0, y + CUT);
+  t.RowYs.splice(r + 1, 0, band.At + CUT);
   t.Rows.splice(r + 1, 0, { Bounds: Rect.empty(), Lines: moved, Inserted: band.Id });
   orderInsert(t, r + 1, r);
   rowBounds(t);
@@ -362,7 +361,8 @@ const AMOUNT = /^\s*(?:m[ée]moire|[+-]?\d[\d\s.,]*)\s*€?\s*$/i;
 function contentOf(l) {
   let r = null;
   for (const c of l.Cells) {
-    if (!c.Text.trim()) continue;
+    // Case vide mais encre sur le scan (écriture pas lue) : son encre compte aussi (même règle que Windows).
+    if (!c.Text.trim() && (isModified(c) || Rect.isEmpty(c.Ink))) continue;
     const b = !isModified(c) && !Rect.isEmpty(c.Ink) ? c.Ink : baseBox(l, c);
     r = r ? Rect.union(r, b) : b;
   }
