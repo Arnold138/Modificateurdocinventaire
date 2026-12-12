@@ -405,10 +405,15 @@ public sealed partial class MainWindow : Window
         double scrollX = PageScroller.HorizontalOffset, scrollY = PageScroller.VerticalOffset;
         float scrollZoom = PageScroller.ZoomFactor;
         var focused = keepScroll ? _currentField : null;
-        PagesPanel.Children.Clear();
+        // Même page redessinée après une action : l'ancienne reste affichée (sans réagir aux clics) jusqu'à ce que la
+        // nouvelle soit prête, puis elle est remplacée d'un coup, au même endroit. Avant, la page était vidée d'abord :
+        // un flash blanc et un saut du défilement à chaque clic.
+        bool swap = keepScroll && _view != null && PagesPanel.Children.Count == 2;
+        if (swap) _view!.Host.IsHitTestVisible = false;
+        else PagesPanel.Children.Clear();
         _view = null;
         _currentField = null;
-        if (_project.Pages.Count == 0) { _index = 0; UpdateCommands(); return; }
+        if (_project.Pages.Count == 0) { PagesPanel.Children.Clear(); _index = 0; UpdateCommands(); return; }
         _index = Math.Clamp(n, 0, _project.Pages.Count - 1);
         var page = _project.Pages[_index];
         UpdateCommands();
@@ -416,7 +421,7 @@ public sealed partial class MainWindow : Window
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Replan();
         long tPlan = clock.ElapsedMilliseconds;
-        if (_project.Pages.Count == 0) { _index = 0; UpdateCommands(); return; }
+        if (_project.Pages.Count == 0) { PagesPanel.Children.Clear(); _index = 0; UpdateCommands(); return; }
         if (!_project.Pages.Contains(page)) page = _project.Pages[Math.Clamp(_index, 0, _project.Pages.Count - 1)];
         _index = _project.Pages.IndexOf(page);
         if (page.Source == PageSource.Image && !_flats.ContainsKey(page)) SetStatus($"Ouverture de la page {_index + 1}…");
@@ -591,14 +596,23 @@ public sealed partial class MainWindow : Window
         view.SetMoveMode(MoveToggle.IsChecked == true);
         _view = view;
         long tView = clock.ElapsedMilliseconds;
-        PagesPanel.Children.Add(header);
-        PagesPanel.Children.Add(view.Host);
+        if (swap && PagesPanel.Children.Count == 2)
+        {
+            PagesPanel.Children[0] = header;
+            PagesPanel.Children[1] = view.Host;
+        }
+        else
+        {
+            PagesPanel.Children.Clear();
+            PagesPanel.Children.Add(header);
+            PagesPanel.Children.Add(view.Host);
+        }
         PageView.Trace($"temps affichage page {k + 1} : plan {tPlan} ms, image {tImage - tPlan} ms, cases {tView - tImage} ms");
         if (!keepScroll)
             SetStatus(page.Source == PageSource.Image
                 ? "Touchez une case pour la corriger ; l'original s'affiche en loupe au-dessus."
                 : "Touchez une case pour la corriger.");
-        if (keepScroll) DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => PageScroller.ChangeView(scrollX, scrollY, scrollZoom, disableAnimation: true));
+        if (keepScroll) DispatcherQueue.TryEnqueue(DispatcherQueuePriority.High, () => PageScroller.ChangeView(scrollX, scrollY, scrollZoom, disableAnimation: true));
         else if (fit) FitPageSoon();
         else PageScroller.ChangeView(null, 0, null, disableAnimation: true);
         if (focused != null && view.Shows(focused)) { _currentField = focused; view.Focus(focused); }
