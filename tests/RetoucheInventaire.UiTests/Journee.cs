@@ -151,7 +151,7 @@ static class Journee
             // 3. Chaque ligne ajoutée : clic au milieu de la désignation, on écrit (courte / longue en alternant).
             int written = 0, refused = 0, scrolls = 0;
             var done = new HashSet<string>();
-            while (written + refused < 60 && scrolls < 40 && !Late(12))
+            while (written + refused < 60 && scrolls < 120 && !Late(12))
             {
                 var next = Cells("col0 ajoutee").Where(e => !done.Contains(e.Properties.AutomationId) && Value(e).Length == 0 && Visible(e.BoundingRectangle))
                     .OrderBy(e => e.BoundingRectangle.Y).FirstOrDefault();
