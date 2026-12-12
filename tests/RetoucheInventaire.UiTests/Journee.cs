@@ -19,7 +19,11 @@ static class Journee
     {
         Directory.CreateDirectory(outDir);
         int failures = 0, shot = 0;
-        void Check(bool ok, string what) { Console.WriteLine((ok ? "OK    " : "ÉCHEC ") + what); if (!ok) failures++; }
+        var clock = Stopwatch.StartNew();
+        var journal = Path.Combine(outDir, "journal-journee.txt");
+        void Log(string what) { string l = $"{clock.Elapsed:mm\\:ss} {what}"; Console.WriteLine(l); try { File.AppendAllText(journal, l + "\n"); } catch { } }
+        bool Late(double minutes) => clock.Elapsed.TotalMinutes > minutes;
+        void Check(bool ok, string what) { Log((ok ? "OK    " : "ÉCHEC ") + what); if (!ok) failures++; }
         void Shot(string name) { try { Capture.Screen().ToFile(Path.Combine(outDir, $"j{++shot:00}-{name}.png")); } catch (Exception e) { Console.WriteLine("capture impossible : " + e.Message); } }
 
         var trace = Path.Combine(outDir, "trace-journee.txt");
@@ -37,7 +41,7 @@ static class Journee
 
             AutomationElement[] Cells(string col)
             {
-                for (int k = 0; k < 120; k++)
+                for (int k = 0; k < 20; k++)
                 {
                     var all = window.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit))
                         .Where(e => e.Properties.AutomationId.ValueOrDefault?.StartsWith("cell-") == true && (e.Properties.Name.ValueOrDefault ?? "").StartsWith(col)).ToArray();
@@ -86,6 +90,7 @@ static class Journee
                 for (int y = y0; y < y1; y += 14)
                     for (int x = x0; x < x1; x += 90)
                     {
+                        if (Late(20)) break;
                         tot++;
                         Mouse.Click(new Point(x, y)); Thread.Sleep(120);
                         if (!Focused().StartsWith("cell-")) miss.Add(new Point(x, y));
@@ -98,7 +103,7 @@ static class Journee
                     foreach (var p in miss) g.FillEllipse(Brushes.Red, p.X - 3 - screen.X, p.Y - 3 - screen.Y, 6, 6);
                     bmp.Save(path);
                 }
-                Console.WriteLine($"carte des clics {name} : {miss.Count} points sans case sur {tot}");
+                Log($"carte des clics {name} : {miss.Count} points sans case sur {tot}");
             }
 
             var first = Cells("col0");
@@ -139,14 +144,14 @@ static class Journee
                 var ok = Find("Ajouter");
                 ok?.Click(); Thread.Sleep(5000);
                 Shot("50-lignes");
-                Console.WriteLine("statut : " + Status());
+                Log("statut : " + Status());
                 Check(Status().Contains("50 ligne"), "50 lignes ajoutées");
             }
 
             // 3. Chaque ligne ajoutée : clic au milieu de la désignation, on écrit (courte / longue en alternant).
             int written = 0, refused = 0, scrolls = 0;
             var done = new HashSet<string>();
-            while (written + refused < 60 && scrolls < 40)
+            while (written + refused < 60 && scrolls < 40 && !Late(12))
             {
                 var next = Cells("col0 ajoutee").Where(e => !done.Contains(e.Properties.AutomationId) && Value(e).Length == 0 && Visible(e.BoundingRectangle))
                     .OrderBy(e => e.BoundingRectangle.Y).FirstOrDefault();
@@ -155,7 +160,7 @@ static class Journee
                     Wheel(-3); scrolls++;
                     var all = Cells("col0 ajoutee");
                     var left = all.Where(e => !done.Contains(e.Properties.AutomationId) && Value(e).Length == 0).ToList();
-                    Console.WriteLine($"défilement {scrolls} : {all.Length} cases ajoutées, {left.Count} vides restantes, la 1re à {(left.Count > 0 ? left[0].BoundingRectangle.ToString() : "-")}");
+                    Log($"défilement {scrolls} : {all.Length} cases ajoutées, {left.Count} vides restantes, la 1re à {(left.Count > 0 ? left[0].BoundingRectangle.ToString() : "-")}");
                     if (left.Count == 0) break;
                     continue;
                 }
@@ -168,25 +173,26 @@ static class Journee
                     refused++;
                     AutomationElement? under = null;
                     try { under = automation.FromPoint(Center(r)); } catch { }
-                    Console.WriteLine($"ÉCHEC clic dans la ligne ajoutée {id} ({r}) : saisie non ouverte ; sous la souris : {under?.ControlType} « {under?.Name} » {under?.Properties.AutomationId.ValueOrDefault} ; focus : {Focused()}");
+                    Log($"ÉCHEC clic dans la ligne ajoutée {id} ({r}) : saisie non ouverte ; sous la souris : {under?.ControlType} « {under?.Name} » {under?.Properties.AutomationId.ValueOrDefault} ; focus : {Focused()}");
                     if (refused <= 5) Shot($"refus-{refused}");
                     continue;
                 }
                 written++;
+                Log($"ligne ajoutée {written} : saisie ouverte ({r.Y})");
                 Keyboard.Type(written % 2 == 1 ? $"ligne {written} courte"
                     : $"ligne {written} : une description bien plus longue avec plusieurs mots pour voir si la case passe à la ligne sans rien casser");
                 Thread.Sleep(250);
                 Keyboard.Press(VirtualKeyShort.TAB); Thread.Sleep(250);
                 if (written == 1 || written % 10 == 0) Shot($"ecrit-{written}");
             }
-            Console.WriteLine($"lignes ajoutées : écrites {written}, clic refusé {refused}");
+            Log($"lignes ajoutées : écrites {written}, clic refusé {refused}");
             Check(refused == 0 && written >= 50, $"écrire dans chacune des 50 lignes ajoutées (écrites {written}, refus {refused})");
             Mouse.Click(new Point(screen.X + 20, screen.Y + screen.Height / 2)); Thread.Sleep(1200);
             HitMap("apres-ecriture");
 
             // 4. Supprimer 30 lignes ajoutées (clic droit › Supprimer cette ligne ajoutée).
             int removed = 0;
-            for (int k = 0; k < 45 && removed < 30; k++)
+            for (int k = 0; k < 45 && removed < 30 && !Late(18); k++)
             {
                 var line = Cells("col0 ajoutee").Where(e => Visible(e.BoundingRectangle)).OrderBy(e => e.BoundingRectangle.Y).FirstOrDefault();
                 if (line is null) { Wheel(3); continue; }
