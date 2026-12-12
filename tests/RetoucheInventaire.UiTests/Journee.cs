@@ -62,7 +62,16 @@ static class Journee
             var screen = window.BoundingRectangle;
             bool Visible(Rectangle r) => r.Height > 4 && r.Top > screen.Top + 275 && r.Bottom < screen.Bottom - 60;
             Point Center(Rectangle r) => new(r.X + Math.Min(60, r.Width / 2), r.Y + r.Height / 2);
-            void Wheel(int notches) { var c = new Point(screen.X + screen.Width / 2, screen.Y + screen.Height / 2); Mouse.MoveTo(c); Mouse.Scroll(notches); Thread.Sleep(700); }
+            // Faire défiler la page (barre de défilement de la zone des pages, comme un doigt qui fait glisser).
+            void Wheel(int notches)
+            {
+                var scroller = window.FindFirstDescendant(cf => cf.ByAutomationId("PageScroller"));
+                if (scroller != null && !scroller.Patterns.Scroll.IsSupported) scroller = null;
+                if (scroller != null)
+                    for (int k = 0; k < Math.Abs(notches); k++) scroller.Patterns.Scroll.Pattern.Scroll(ScrollAmount.NoAmount, notches < 0 ? ScrollAmount.SmallIncrement : ScrollAmount.SmallDecrement);
+                else { var c = new Point(screen.X + screen.Width / 2, screen.Y + screen.Height / 2); Mouse.MoveTo(c); Mouse.Scroll(notches); }
+                Thread.Sleep(700);
+            }
 
             // Carte des clics : sur la zone de la page, chaque point du tableau où l'élément sous la souris n'est pas une case.
             void HitMap(string name)
