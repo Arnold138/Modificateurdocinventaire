@@ -464,6 +464,32 @@ public static class Tests
         Check(row.Lines[0].Cells[0].FontSize > 10, "taille d'écriture du tableau");
     }
 
+    /// <summary>
+    /// Écriture que la lecture a ratée (texte barré, manuscrit) sous une ligne de la même rangée : c'est une ligne à part,
+    /// avec son encre ; la ligne du dessus ne mord plus dessus (retaper l'une n'efface pas l'autre, et inversement).
+    /// </summary>
+    public static void T_Ecriture_non_lue_devient_une_ligne()
+    {
+        var (image, words) = Fixtures.Load("page1");
+        var full = new Page { Id = "page1", Source = PageSource.Image };
+        PageAnalyzer.Analyze(full, image, words);
+        Equal(0, full.AllFields().Count(f => f.Id.Contains("-e")), "tout est lu : aucune ligne en plus");
+        var t = full.Tables.First(x => x.Rows.Any(r => r.Lines.Count >= 2));
+        int ri = t.Rows.FindIndex(r => r.Lines.Count >= 2);
+        var missed = t.Rows[ri].Lines[1].Cells[0].Ink;
+        var page = new Page { Id = "page1", Source = PageSource.Image };
+        PageAnalyzer.Analyze(page, image, words.Where(w => !(w.Box.CenterY > missed.Top && w.Box.CenterY < missed.Bottom && w.Box.CenterX < t.ColumnXs[1])).ToList());
+        var row = page.Tables.SelectMany(x => x.Rows).First(r => r.Bounds.Top <= missed.CenterY && r.Bounds.Bottom > missed.CenterY);
+        var ink = row.Lines.FirstOrDefault(l => l.Cells.Any(f => f.Id.Contains("-e")));
+        Check(ink != null, "écriture non lue : une ligne");
+        var c0 = ink!.Cells[0];
+        Check(!c0.Ink.IsEmpty && c0.Ink.Top < missed.Bottom && c0.Ink.Bottom > missed.Top, $"son encre est dans la case ({c0.Ink} / {missed})");
+        Check(c0.Box.Top <= c0.Ink.Top && c0.Box.Bottom >= c0.Ink.Bottom, "la case couvre l'encre (effacée quand on retape)");
+        int i = row.Lines.IndexOf(ink);
+        Check(i > 0 && row.Lines[i - 1].Cells.All(f => f.Box.Bottom <= c0.Box.Top + 0.5), "la ligne du dessus ne mord pas dessus");
+        Check(!c0.Locked && c0.Text == "", "case vide, modifiable");
+    }
+
     public static void T_Lots_colonne_tracee_dans_la_marge()
     {
         var p = new InventoryProject();

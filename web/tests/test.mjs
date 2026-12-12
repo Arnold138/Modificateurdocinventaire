@@ -289,6 +289,29 @@ test('Rangée sans texte lu (total sur fond gris) : cases vides modifiables', ()
   check(row.Lines[0].Cells[0].FontSize > 10, 'taille d\'écriture du tableau');
 });
 
+test('Écriture non lue (barrée, manuscrite) : une ligne à part, la ligne du dessus ne mord pas dessus', () => {
+  const { n, words } = load('page1');
+  const full = newPage({ Id: 'page1' });
+  analyze(full, n.image, words);
+  eq(0, [...allFields(full)].filter((f) => f.Id.includes('-e')).length, 'tout est lu : aucune ligne en plus');
+  const t = full.Tables.find((x) => x.Rows.some((r) => r.Lines.length >= 2));
+  const ri = t.Rows.findIndex((r) => r.Lines.length >= 2);
+  const missed = t.Rows[ri].Lines[1].Cells[0].Ink;
+  const page = newPage({ Id: 'page1' });
+  analyze(page, n.image, words.filter((w) => !(w.Box.Y + w.Box.Height / 2 > missed.Y && w.Box.Y + w.Box.Height / 2 < missed.Y + missed.Height && w.Box.X + w.Box.Width / 2 < t.ColumnXs[1])));
+  const cy = missed.Y + missed.Height / 2;
+  const tt = page.Tables.find((x) => x.RowYs[0] <= cy && x.RowYs[x.RowYs.length - 1] > cy);
+  const row = tt.Rows.find((r, k) => tt.RowYs[k] <= cy && tt.RowYs[k + 1] > cy);
+  const ink = row.Lines.find((l) => l.Cells.some((f) => f.Id.includes('-e')));
+  check(!!ink, 'écriture non lue : une ligne');
+  const c0 = ink.Cells[0];
+  check(c0.Ink.Width > 0 && c0.Ink.Y < missed.Y + missed.Height && c0.Ink.Y + c0.Ink.Height > missed.Y, 'son encre est dans la case');
+  check(c0.Box.Y <= c0.Ink.Y && c0.Box.Y + c0.Box.Height >= c0.Ink.Y + c0.Ink.Height, 'la case couvre l\'encre');
+  const i = row.Lines.indexOf(ink);
+  check(i > 0 && row.Lines[i - 1].Cells.every((f) => f.Box.Y + f.Box.Height <= c0.Box.Y + 0.5), 'la ligne du dessus ne mord pas dessus');
+  check(!c0.Locked && c0.Text === '', 'case vide, modifiable');
+});
+
 test('Lots à 0 : pas de numéro, après le dernier lot dans le .txt', () => {
   const p = threePages();
   numberLots(p, 1);

@@ -11,6 +11,7 @@ const ASSETS = [
   'core/exports.js',
   'core/geometry.js',
   'core/imaging.js',
+  'core/inklines.js',
   'core/importers.js',
   'core/layout.js',
   'core/lotcolumn.js',

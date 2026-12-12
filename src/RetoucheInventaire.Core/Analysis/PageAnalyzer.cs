@@ -46,6 +46,9 @@ public static class PageAnalyzer
         foreach (var t in page.Tables) LineClassifier.Classify(t);
         CleanReading(page);
         AssignIds(page);
+        // Écritures que la lecture a ratées (barré, manuscrit, numéro entouré) : une ligne chacune, cliquable et remplaçable.
+        InkLines.Complete(page, image);
+        page.InkRev = InkLines.CurrentRev;
         PageEdits.ApplyLocks(page);
         page.Rev = CurrentRev;
         page.GridRev = PageRepair.CurrentGrid;

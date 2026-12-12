@@ -2,6 +2,7 @@
 // Portage de PageAnalyzer.cs, LineClassifier.cs, PageEdits.cs et Project.cs.
 // Les noms de propriétés sont ceux du JSON de la version Windows (projets compatibles).
 import { Rect } from './geometry.js';
+import { completeInkLines, INK_REV } from './inklines.js';
 import { detectGrids, mergeThinRows } from './rules.js';
 
 const PAD = 4;
@@ -16,7 +17,7 @@ export const newPage = (props = {}) => ({
 
 export const newProject = (name = 'Inventaire') => ({ FormatVersion: 1, Name: name, LotFrame: true, Pages: [] });
 
-const newField = (props) => ({
+export const newField = (props) => ({
   Id: '', Column: 0, OriginalText: '', Text: '', Ink: Rect.empty(), Box: Rect.empty(),
   Align: 'Left', Indent: 0, FontSize: 12, Locked: false, Strikes: [], ...props,
 });
@@ -56,6 +57,9 @@ export function analyze(page, image, rawWords, grids = null) {
   for (const t of page.Tables) classify(t);
   cleanReading(page);
   assignIds(page);
+  // Écritures que la lecture a ratées (barré, manuscrit, numéro entouré) : une ligne chacune (même règle que Windows).
+  completeInkLines(page, image);
+  page.InkRev = INK_REV;
   applyLocks(page);
   page.Rev = CURRENT_REV;
   page.GridRev = 1; // lecture des filets actuelle (pagerepair.js : CURRENT_GRID)

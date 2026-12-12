@@ -19,6 +19,7 @@ import { planArrangement, viewOf, composePage, unitCrop, pageArranged, mapY, unm
 import { recomputeTotals, isComputedCell, computedValue } from './core/totals.js';
 import { hasLotCell, lotSegment, printedLotZone, applyPrintedLots, numberBox, columnWidth, moveToRow, setNarrowing, snapshotSort } from './core/lots.js';
 import { repairPending, untouched, regrid, brokenBlank, CURRENT_GRID } from './core/pagerepair.js';
+import { completeInkLines, INK_REV } from './core/inklines.js';
 import { frameSignature, lotFrameEnabled, frameToggles } from './core/lotcolumn.js';
 import { canCopyLine, canAddRows, canAddAbove, canSplit, addedRowOf, copyLine, addBlankLine, locate, splitAt, splitTypedText, removeAddedRow, canSplitBelow, splitBelow, addTotalLine, lastObjectLine, rowTrimOf, trimRow, untrimRow, trimsOf, compactRow, canCompact, setGap, autoCompactMoved } from './core/rows.js';
 import { decodeImage, pdfPages, isImageName, mimeOf } from './services/decode.js';
@@ -1503,7 +1504,7 @@ async function loadProjectById(id) {
   for (const p of pages()) { p.SourceName = repairName(p.SourceName); upgradePage(p); }
   resyncLots(state.project);
   await db.setMeta('last', id);
-  const note = await repairPages();
+  const note = (await repairPages()) + (await completeInkLinesAll());
   // Lignes au texte tapé : hauteur recalculée (coupure des lignes comme la zone de saisie), seulement agrandies.
   setNarrowing(state.project);
   // Lignes agrandies posées par-dessus une ligne vide (version précédente) : remises juste sous leur texte.
@@ -1554,6 +1555,29 @@ async function repairPages() {
   if (relu.length) parts.push(`page(s) ${relu.map((p) => pages().indexOf(p) + 1).join(', ')} relue(s) : la colonne des désignations est revenue, on peut y écrire`);
   if (rebuilt) parts.push(`${rebuilt} page(s) ajoutée(s) vide(s) recréée(s) avec toutes leurs colonnes`);
   return 'Réparé à l\'ouverture : ' + parts.join(' ; ') + '.';
+}
+
+/**
+ * Écritures hors des lignes lues (texte barré, manuscrit, numéro entouré) d'un fichier d'une version précédente : une
+ * ligne chacune, une seule fois par page. En cas d'erreur, la page reste comme avant (même règle que Windows).
+ */
+async function completeInkLinesAll() {
+  let added = 0;
+  for (const page of pages().filter((p) => (p.InkRev ?? 0) < INK_REV)) {
+    const keep = JSON.stringify(page.Tables);
+    try {
+      const flat = page.SourceEntry ? await restoreFlat(page) : null;
+      if (flat && flat.h >= baseHeight(page) - 2) added += completeInkLines(page, flat);
+    } catch (e) {
+      console.error('écritures non lues', e);
+      page.Tables = JSON.parse(keep);
+    }
+    page.InkRev = INK_REV;
+  }
+  state.flats.clear();
+  if (!added) return '';
+  resyncLots(state.project);
+  return ` ${added} écriture(s) non lue(s) (barré, manuscrit) : une ligne chacune, on peut cliquer dessus et la remplacer.`;
 }
 
 async function openProjectFile(bytes, name) {

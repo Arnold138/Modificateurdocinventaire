@@ -849,7 +849,8 @@ public sealed class PageView
             if (line.OutsideTable || entry.CarriedOnly || line.Cells.Count == 0) continue;
             if (LineBand(entry) is not RectD b) continue;
             AddBadge(line, b.CenterY);
-            AddLinesButton(entry, b);
+            // Plus de « ⊕ » de ligne dans la marge (demande des clients) : ajouter des lignes passe par le clic droit sur la
+            // ligne ou le bouton « Ligne » ; il ne reste que le « + » de la case de lot.
             if (!active || (entry.Table.LotsOff && !Lots.ItemTable(entry.Table))) continue; // tableau d'objets sans lots : « + » quand même
             bool has = Lots.HasCell(line);
             var row = entry.Table.Rows.FirstOrDefault(r => r.Lines.Contains(line));
@@ -893,6 +894,7 @@ public sealed class PageView
     /// Petit « + » dans la marge de gauche, sur la 1re ligne de chaque rangée (pas l'en-tête) : le menu de la ligne, avec
     /// « Ajouter une ligne vide en dessous / au-dessus » et « Ajouter des lignes… (1, 5, 10, 50, 100…) ».
     /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("CodeQuality", "IDE0051", Justification = "gardé pour un retour éventuel")]
     private void AddLinesButton(Arrangement.ViewLine entry, RectD b)
     {
         if (MoveMode || entry.Line.Kind == LineKind.EnTete || entry.Line.Deleted) return;

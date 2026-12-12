@@ -309,6 +309,12 @@ public sealed class Page
     /// </summary>
     public int GridRev { get; set; }
 
+    /// <summary>
+    /// Recherche des écritures hors des lignes lues (<see cref="Analysis.InkLines.CurrentRev"/>) faite sur cette page : une
+    /// page plus ancienne est complétée une fois à l'ouverture.
+    /// </summary>
+    public int InkRev { get; set; }
+
     public IEnumerable<PrintedLine> AllLines() =>
         Tables.SelectMany(t => t.Rows).SelectMany(r => r.Lines).Concat(LooseLines);
 

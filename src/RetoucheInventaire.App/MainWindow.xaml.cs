@@ -18,6 +18,7 @@ using RetoucheInventaire.Core.Storage;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using ModelPage = RetoucheInventaire.Core.Model.Page;
+using ModelTable = RetoucheInventaire.Core.Model.Table;
 
 namespace RetoucheInventaire.App;
 
@@ -2905,6 +2906,7 @@ public sealed partial class MainWindow : Window
         _projectPath = rememberPath ? path : null;
         _undo.Clear();
         bool repaired = await RepairPagesAsync();
+        repaired |= await CompleteInkLinesAsync();
         // Lignes au texte tapé : hauteur recalculée (coupure des lignes comme la zone de saisie : une rangée calculée trop
         // courte laissait le texte déborder sur la suivante). Seulement agrandies.
         Lots.SetNarrowing(_project);
@@ -2924,6 +2926,39 @@ public sealed partial class MainWindow : Window
     /// perdu cette colonne est recréée sur son modèle. Rien de ce qui a été tapé n'est touché ; l'état d'avant est gardé dans
     /// Projet › Revenir à un état précédent. Renvoie vrai si une page a changé.
     /// </summary>
+    private async Task<bool> CompleteInkLinesAsync()
+    {
+        // Écritures hors des lignes lues (texte barré, manuscrit, numéro entouré) d'un fichier d'une version précédente :
+        // une ligne chacune, une seule fois par page. Si une vérification du document se dégrade, la page reste comme avant.
+        int added = 0;
+        foreach (var page in _project.Pages.Where(p => p.InkRev < RetoucheInventaire.Core.Analysis.InkLines.CurrentRev).ToList())
+        {
+            try
+            {
+                var flat = page.SourceEntry is null ? null : await RestoreFlatAsync(page);
+                if (flat is null || flat.Height < PageLayout.BaseHeight(page) - 2) continue;
+                var before = Integrity.Check(_project).Keys.ToHashSet();
+                var keep = System.Text.Json.JsonSerializer.Serialize(page.Tables);
+                int n = await Task.Run(() => RetoucheInventaire.Core.Analysis.InkLines.Complete(page, flat));
+                if (n > 0 && Integrity.Check(_project).Keys.Any(k => !before.Contains(k)))
+                {
+                    page.Tables = System.Text.Json.JsonSerializer.Deserialize<List<ModelTable>>(keep) ?? page.Tables;
+                    Journal($"écritures non lues page {_project.Pages.IndexOf(page) + 1} : laissées (vérification)");
+                    n = 0;
+                }
+                added += n;
+            }
+            catch (Exception ex) { Journal("écritures non lues : " + ex.Message); }
+            finally { page.InkRev = RetoucheInventaire.Core.Analysis.InkLines.CurrentRev; }
+        }
+        _flats.Clear();
+        if (added == 0) return false;
+        Lots.Resync(_project);
+        _repairNote += $" {added} écriture(s) non lue(s) (barré, manuscrit) : une ligne chacune, on peut cliquer dessus et la remplacer.";
+        Journal($"écritures non lues : {added} ligne(s)");
+        return true;
+    }
+
     private async Task<bool> RepairPagesAsync()
     {
         _repairNote = "";
