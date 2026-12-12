@@ -1248,6 +1248,40 @@ public static class Tests
         Check(thick == 2, $"filet du haut : 2 px comme ceux de la page, sans le trait d'écriture ({thick})");
     }
 
+    /// <summary>
+    /// Clergerie (12/12) : dans un bloc, une ligne agrandie (texte tapé) au-dessus d'une ligne vide la recouvrait (bande
+    /// posée sous la ligne vide) ; une ligne vide voisine d'une ligne rangée par « Synchroniser » disparaissait de l'écran.
+    /// </summary>
+    public static void T_Ligne_vide_jamais_cachee_ni_perdue()
+    {
+        var p = new InventoryProject();
+        p.Pages.Add(Fixtures.Analyze("page1"));
+        var page = p.Pages[0];
+        var row = page.Tables.SelectMany(t => t.Rows).OrderByDescending(r => r.Lines.Count(l => l.Cells.Count > 0)).First();
+        var a = row.Lines[0];
+        var blank = row.Lines[1];
+        foreach (var c in blank.Cells) { c.Text = ""; c.Ink = default; }
+        a.Cells[0].Text += "\nune précision\nencore une\net une autre";
+        PageLayout.SetExtra(page, a, 90);
+        double bottom = a.Cells.Max(c => c.Box.Bottom), mid = blank.Cells.Min(c => PageLayout.BaseBox(blank, c).CenterY);
+        Check(bottom <= mid + 1, $"la ligne agrandie ne recouvre pas la ligne vide ({bottom:0} ≤ {mid:0})");
+        Check(Integrity.Check(p).Keys.All(k => !k.StartsWith("recouverte")), "rien de recouvert à l'écran");
+        // Réparation à l'ouverture d'un projet abîmé par une version précédente : bande remise sous le texte.
+        PageLayout.SetExtra(page, a, 0);
+        PageLayout.SetExtra(page, a, 90);
+        a.ExtraAt = (int)(mid + 20); // comme l'ancienne version : bande sous la ligne vide
+        Check(PageLayout.ReseatExtras(page), "réparation faite");
+        Check(a.ExtraAt < blank.Cells.Min(c => PageLayout.BaseBox(blank, c).CenterY), "bande remise au-dessus de la ligne vide");
+        // Lignes rangées par numéro autour de la ligne vide : elle reste affichée, une fois.
+        Lots.Number(p, 1);
+        var objs = row.Lines.Where(l => Lots.HasCell(l)).ToList();
+        if (objs.Count >= 2) { Lots.Set(p, objs[0], "900"); Lots.Set(p, objs[^1], "1"); }
+        p.SortLots = true;
+        Lots.SnapshotSort(p);
+        var problems = Integrity.Check(p);
+        Check(problems.Keys.All(k => !k.StartsWith("invisible")), "aucune ligne disparue de l'écran : " + string.Join(" ; ", problems.Values.Take(3)));
+    }
+
     /// <summary>Numéro de lot trop long tapé par erreur (« 17252252252 ») : Synchroniser ne plante plus.</summary>
     public static void T_Numero_de_lot_trop_long()
     {

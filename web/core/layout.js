@@ -113,22 +113,51 @@ export function removeBand(page, band) {
   shiftBelow(page, band.At, -band.Height);
 }
 
+/**
+ * Réparation à l'ouverture (projets d'une version précédente) : une ligne agrandie dont la bande est passée sous une ligne
+ * vide de sa rangée la recouvrait ; sa bande est reposée juste sous son texte (même règle que Windows).
+ */
+export function reseatExtras(page) {
+  let changed = false;
+  for (const row of page.Tables.flatMap((t) => t.Rows))
+    for (let i = 0; i < row.Lines.length; i++) {
+      const line = row.Lines[i];
+      if (!((line.Extra ?? 0) > 0)) continue;
+      const covers = row.Lines.slice(i + 1).some((l) => l.Cells.some((c) => baseBox(l, c).Height >= 2 && Rect.cy(baseBox(l, c)) < line.ExtraAt));
+      if (!covers) continue;
+      const extra = line.Extra, old = line.ExtraAt;
+      setExtra(page, line, 0);
+      setExtra(page, line, extra);
+      changed ||= line.ExtraAt !== old;
+    }
+  return changed;
+}
+
 /** Ordonnée de la bande : au milieu de l'interligne sous le texte de la ligne. */
 function cleanGap(page, line) {
   const inked = line.Cells.filter((c) => !Rect.isEmpty(c.Ink));
   const lb = lineBounds(line);
-  const a = inked.length > 0 ? Math.max(...inked.map((c) => Rect.bottom(c.Ink))) : Rect.cy(lb);
-  let b = Rect.bottom(lb), hi = Infinity;
+  let a = inked.length > 0 ? Math.max(...inked.map((c) => Rect.bottom(c.Ink))) : Rect.cy(lb);
+  let b = Rect.bottom(lb), hi = Infinity, nextMid = Infinity;
   for (const t of page.Tables)
     t.Rows.forEach((row, r) => {
       const i = row.Lines.indexOf(line);
       if (i < 0) return;
-      const below = row.Lines.slice(i + 1).flatMap((l) => l.Cells).filter((c) => !Rect.isEmpty(c.Ink)).map((c) => c.Ink.Y);
+      // Écriture d'une ligne précédente qui descend plus bas : pas coupée non plus (même règle que Windows).
+      for (const l of row.Lines.slice(0, i))
+        for (const c of l.Cells) if (!Rect.isEmpty(c.Ink) && c.Ink.Y < a && Rect.bottom(c.Ink) > a) a = Math.min(Rect.bottom(c.Ink), r + 1 < t.RowYs.length ? t.RowYs[r + 1] - 4 : Rect.bottom(c.Ink));
+      // Haut des lignes suivantes : leur encre, ou leur case quand elles sont encore vides (même règle que Windows ;
+      // cases sans hauteur ignorées).
+      const next = row.Lines.slice(i + 1).map((l) => ({ l, cells: l.Cells.filter((c) => baseBox(l, c).Height >= 2) })).filter((x) => x.cells.length > 0);
+      const below = next.flatMap((x) => x.cells.map((c) => (Rect.isEmpty(c.Ink) ? baseBox(x.l, c).Y : c.Ink.Y)));
       b = below.length > 0 ? Math.min(...below) : r + 1 < t.RowYs.length ? t.RowYs[r + 1] - 4 : b;
-      if (r + 1 < t.RowYs.length) hi = Math.floor(t.RowYs[r + 1]) - 3;
+      for (const x of next) nextMid = Math.min(nextMid, Math.floor(Math.min(...x.cells.map((c) => Rect.cy(baseBox(x.l, c))))) - 1);
+      if (r + 1 < t.RowYs.length) hi = Math.min(hi, Math.floor(t.RowYs[r + 1]) - 3);
     });
-  // Toujours dans la rangée de la ligne (au-dessus de son filet du bas) : sinon c'est la rangée suivante qui grandirait.
-  return Math.min(hi, b > a ? Math.floor((a + b) / 2) : Math.floor(a));
+  // Dans la rangée, au-dessus du milieu des lignes suivantes, jamais dans sa propre écriture (même règle que Windows).
+  let at = Math.min(hi, b > a ? Math.floor((a + b) / 2) : Math.floor(a));
+  if (nextMid >= Math.floor(a)) at = Math.min(at, nextMid);
+  return at;
 }
 
 /**
@@ -253,29 +282,55 @@ const RULE_INK = 70;
  * Filets verticaux de la page autour de la rangée anchor (± 64 rangées, sans les filets horizontaux) : une abscisse est un
  * filet si elle est encrée sur au moins les 3/4 de ces rangées ; son encre est celle de la rangée médiane (même règle que Windows).
  */
-export function ruleProfile(img, anchor, paperGray) {
+export function ruleProfile(img, anchor, paperGray, lo = 0, hi = Infinity) {
   const w = img.w, ch = img.ch, H = img.h;
-  const a = Math.max(0, anchor - 64), b = Math.min(H, anchor + 64);
+  // [lo, hi[ : hauteur du tableau quand on la connaît (même règle que Windows).
+  let a = Math.max(Math.max(0, lo), anchor - 64), b = Math.min(Math.min(H, hi), anchor + 64);
+  if (b - a < 8) { a = Math.max(0, anchor - 64); b = Math.min(H, anchor + 64); }
+  // Rangée de filet horizontal : un long trait continu (au moins le cinquième de la largeur ; même règle que Windows).
   const rule = new Uint8Array(b - a);
   for (let y = a; y < b; y++) {
-    let dark = 0;
-    for (let x = 0; x < w; x++) if (gray(img, x, y) < 150) dark++;
-    rule[y - a] = dark * 3 > w ? 1 : 0;
+    let run = 0, best = 0, gap = 0;
+    for (let x = 0; x < w; x++) {
+      if (gray(img, x, y) < 150) { run += gap + 1; gap = 0; if (run > best) best = run; }
+      else if (run > 0 && ++gap > 2) { run = 0; gap = 0; }
+    }
+    rule[y - a] = best * 5 > w ? 1 : 0;
   }
-  let rows = [];
-  for (let y = a; y < b; y++) {
-    let near = false;
-    for (let d = -3; d <= 3 && !near; d++) near = y + d >= a && y + d < b && rule[y + d - a] === 1;
-    if (!near) rows.push(y);
-  }
-  if (rows.length < 8) { rows = []; for (let y = a; y < b; y++) rows.push(y); }
-  const n = rows.length, ink = new Uint8ClampedArray(w * ch), has = new Uint8Array(w);
-  const g = new Array(n);
+  const near = (y) => { for (let d = -3; d <= 3; d++) if (y + d >= a && y + d < b && rule[y + d - a]) return true; return false; };
+  // Rangées au-dessus et au-dessous, prises dans LA rangée du tableau où se fait l'ajout (jusqu'à son filet).
+  const side = (from, step) => {
+    const list = [];
+    let y = from;
+    while (y >= a && y < b && near(y)) y += step;
+    for (; y >= a && y < b; y += step) {
+      if (near(y)) { if (list.length >= 8) break; continue; }
+      list.push(y);
+    }
+    return list;
+  };
+  let above = side(anchor - 1, -1).reverse(), below = side(anchor, 1);
+  if (above.length < 8 && below.length < 8) { above = []; below = []; for (let y = a; y < b; y++) (y < anchor ? above : below).push(y); }
+  const ink = new Uint8ClampedArray(w * ch), has = new Uint8Array(w);
+  const na = above.length, nb = below.length;
+  const ga = new Array(na), gb = new Array(nb);
+  const cmp = (p, q) => (p[0] !== q[0] ? p[0] - q[0] : p[1] - q[1]);
   for (let x = 0; x < w; x++) {
-    for (let i = 0; i < n; i++) g[i] = [gray(img, x, rows[i]), rows[i]];
-    g.sort((p, q) => (p[0] !== q[0] ? p[0] - q[0] : p[1] - q[1]));
-    has[x] = g[Math.trunc(n * 3 / 4)][0] < paperGray - 60 ? 1 : 0;
-    const o = (g[Math.trunc(n / 2)][1] * w + x) * ch;
+    let hasA = false, hasB = false;
+    if (na >= 8) {
+      for (let i = 0; i < na; i++) ga[i] = [gray(img, x, above[i]), above[i]];
+      ga.sort(cmp);
+      hasA = ga[Math.trunc(na * 3 / 4)][0] < paperGray - 60;
+    }
+    if (nb >= 8) {
+      for (let i = 0; i < nb; i++) gb[i] = [gray(img, x, below[i]), below[i]];
+      gb.sort(cmp);
+      hasB = gb[Math.trunc(nb * 3 / 4)][0] < paperGray - 60;
+    }
+    has[x] = hasA || hasB ? 1 : 0;
+    const row = hasA ? ga[Math.trunc(na / 2)][1] : hasB ? gb[Math.trunc(nb / 2)][1]
+      : na >= 8 ? ga[Math.trunc(na / 2)][1] : nb > 0 ? (nb >= 8 ? gb[Math.trunc(nb / 2)][1] : below[0]) : na > 0 ? above[0] : Math.min(H - 1, Math.max(0, anchor));
+    const o = (row * w + x) * ch;
     for (let c = 0; c < ch; c++) ink[x * ch + c] = img.data[o + c];
   }
   return { ink, has };

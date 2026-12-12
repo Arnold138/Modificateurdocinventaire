@@ -250,3 +250,28 @@
   l'import ressort telle quelle (comme dans la case à l'écran). Les caractères hors de la table WinAnsi (✓, émojis…)
   deviennent « ? ».
 - Même PDF, octet pour octet, sur Windows et sur iPad (test « Export PDF identique à Windows »).
+
+## Jamais bloqué, jamais cassé : refonte du 12/12 (Clergerie)
+
+Banc d'essai élargi : page « façon Clergerie » (gros bloc de lignes dans une rangée) ajoutée aux pages de test, profil de
+manipulations d'un client (lignes manuscrites ajoutées ligne par ligne, petites cases de lot, numéros, place du numéro,
+Synchroniser, texte long, lignes supprimées), et nouveaux contrôles à chaque pas : chaque ligne affichée une fois et une
+seule à l'écran, aucune case cachée sous une autre ni hors de la page, aucune ligne agrandie posée sur la suivante,
+aucune écriture imprimée coupée par une bande, traits du tableau toujours présents sur l'image finale.
+Causes trouvées et corrigées (Windows et iPad, identiques) :
+- Ligne agrandie (texte tapé) au-dessus d'une ligne encore vide (ligne ajoutée pas encore écrite) : la bande passait sous
+  la ligne vide, la ligne agrandie la recouvrait et on ne pouvait plus la toucher. La bande est posée juste sous le texte,
+  au-dessus de la ligne suivante, jamais dans une écriture. Les projets abîmés sont réparés à l'ouverture.
+- Ligne vide voisine d'une ligne rangée par « Synchroniser » (ou supprimée) : découpée avec elle mais jamais recollée,
+  elle disparaissait de l'écran. Les morceaux se calculent sur toutes les lignes de la rangée ; une ligne n'appartient
+  qu'à un morceau.
+- Mode « lots 0 sur une page à part » : les lignes rangées par numéro ou déplacées à la main disparaissaient (découpées
+  sans être recollées).
+- Ligne recollée dans un tableau d'un autre nombre de colonnes : case hors de la page ou posée sur une autre.
+- Traits du tableau des lignes recollées (Synchroniser, lots 0) : relevés sur une seule rangée de pixels (un trait pâle
+  disparaissait sur toute la ligne) ; maintenant relevés comme pour les lignes ajoutées, dans la rangée même, au-dessus et
+  au-dessous séparément (bord de tableau, petit tableau de page ajoutée compris).
+- Filet de sécurité de l'application : une action qui rendrait une ligne invisible, cachée sous une autre ou hors de la
+  page est annulée d'elle-même (rien n'est abîmé, on continue).
+Reste : une ligne lue par-dessus une autre à l'import (écriture à la main sur deux lignes) peut être coupée par une
+ligne ajoutée juste entre les deux ; un morceau recollé garde le papier de sa page d'origine (léger rectangle plus clair).

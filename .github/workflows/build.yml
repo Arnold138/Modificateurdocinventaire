@@ -36,6 +36,14 @@ jobs:
             $B stress-replay /tmp/banc-ipad-$g/ops.json /tmp/banc/project.json /tmp/banc /tmp/banc-win-$g
             node web/tests/stress-compare.mjs /tmp/banc-ipad-$g /tmp/banc-win-$g
           done
+          # Travail d'un client dans un gros bloc (Clergerie) : lignes manuscrites, petites cases, numéros, Synchroniser.
+          $B stress-fixtures /tmp/banc-cl clergerie page1 page5
+          for g in 1 2 3 4; do
+            E="PROFIL=clergerie"; [ $((g % 2)) -eq 0 ] && E="PROFIL=clergerie APP=1"
+            env $E NOVIDEO=1 node web/tests/stress.mjs /tmp/banc-cl/project.json /tmp/banc-cl /tmp/cl-ipad-$g 400 $g
+            $B stress-replay /tmp/cl-ipad-$g/ops.json /tmp/banc-cl/project.json /tmp/banc-cl /tmp/cl-win-$g
+            node web/tests/stress-compare.mjs /tmp/cl-ipad-$g /tmp/cl-win-$g
+          done
 
   # Les mêmes manipulations que sur la Surface (Synchroniser, numéros tapés, poignées ⋮⋮, Déplacer ce lot…),
   # rejouées par le cœur Windows sur un vrai poste Windows : mise en page contrôlée à chaque pas, Windows = iPad au pixel près.

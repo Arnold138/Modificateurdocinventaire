@@ -8,7 +8,9 @@
 import { Rect } from './geometry.js';
 import { allLines, looksLikeTotal } from './model.js';
 import { rowOrder, hasLotCell, isZeroLot, lotsActive, objectLines, columnWidth, numberBox, tableLeft } from './lots.js';
-import { baseBox } from './layout.js';
+import { baseBox, ruleProfile, missingRules } from './layout.js';
+
+const grayOfColor = (c, ch) => (ch === 1 ? c[0] : (c[0] * 77 + c[1] * 150 + c[2] * 29) >> 8);
 import { framedTables, framedRows, lotFrameEnabled, ruleLeftOf } from './lotcolumn.js';
 
 export const CUT = 2;    // une rangée commence 2 px au-dessus du milieu de son filet du haut
@@ -98,12 +100,21 @@ function movedUnits(project) {
         units.push({ ...base, kind: found[0].kind, object: found[0].object, lines: row.Lines.slice(), title: null, whole: true, top, bodyTop: top + FILET, bottom: cutY(table.RowYs[r + 1]) });
         continue;
       }
+      const claimed = new Set();
       for (const u of found) {
-        const first = lines.indexOf(u.lines[0]), last = lines.indexOf(u.lines[u.lines.length - 1]);
-        const top = first > 0 ? gapMid(lines[first - 1], lines[first]) : cutY(table.RowYs[r]) + FILET;
-        const bottom = last + 1 < lines.length ? gapMid(lines[last], lines[last + 1]) : cutY(table.RowYs[r + 1]);
+        // Bornes prises sur TOUTES les lignes de la rangée : une ligne vide voisine reste à sa place, une ligne vide entre
+        // deux lignes de l'objet part avec lui (même règle que Windows).
+        const all = row.Lines;
+        const first = all.indexOf(u.lines[0]), last = all.indexOf(u.lines[u.lines.length - 1]);
+        const top = first > 0 ? gapMid(all[first - 1], all[first]) : cutY(table.RowYs[r]) + FILET;
+        const bottom = last + 1 < all.length ? gapMid(all[last], all[last + 1]) : cutY(table.RowYs[r + 1]);
         if (bottom <= top) continue;
-        units.push({ ...base, ...u, whole: false, top, bodyTop: top, bottom });
+        // Et toute ligne dont le milieu tombe dans le morceau (ligne parasite lue par-dessus une autre).
+        // Une ligne n'appartient qu'à un seul morceau (même règle que Windows).
+        const own = all.filter((l, k) => !claimed.has(l) && ((k >= first && k <= last) || (l.Cells.length > 0 && centerY(l, l.Cells[0]) >= top && centerY(l, l.Cells[0]) < bottom)));
+        if (!own.includes(u.object)) continue;
+        for (const l of own) claimed.add(l);
+        units.push({ ...base, ...u, lines: own, whole: false, top, bodyTop: top, bottom });
       }
     }
   }));
@@ -372,13 +383,13 @@ export function planArrangement(project) {
         if (r >= n) continue;
         const s0 = Math.max(A, cutY(t.RowYs[r])), s1 = Math.min(B, cutY(t.RowYs[r + 1]));
         const cuts = cutting.filter((u) => u.p === p && u.ti === ti && u.r === r).sort((a, b) => a.top - b.top);
-        if (!template)
-          for (const u of moving) if (u.dest.p === p && u.dest.ti === ti && u.dest.r === r && u.dest.before) { pieces.push({ kind: 'unit', unit: u, dst, h: u.height }); dst += u.height; }
+        // Lignes rangées ou déplacées à la main : recollées ici, même quand les lots 0 vont sur une page « lots de fin »
+        // (avant : rien n'était recollé dans ce mode, les lignes disparaissaient de l'écran).
+        for (const u of moving) if (u.endPage === undefined && u.dest.p === p && u.dest.ti === ti && u.dest.r === r && u.dest.before) { pieces.push({ kind: 'unit', unit: u, dst, h: u.height }); dst += u.height; }
         let y = s0;
         for (const u of cuts) { copy(y, Math.max(y, u.top)); y = Math.max(y, u.bottom); }
         copy(y, s1);
-        if (!template)
-          for (const u of moving) if (u.dest.p === p && u.dest.ti === ti && u.dest.r === r && !u.dest.before) { pieces.push({ kind: 'unit', unit: u, dst, h: u.height }); dst += u.height; }
+        for (const u of moving) if (u.endPage === undefined && u.dest.p === p && u.dest.ti === ti && u.dest.r === r && !u.dest.before) { pieces.push({ kind: 'unit', unit: u, dst, h: u.height }); dst += u.height; }
       }
       cursor = B;
     }
@@ -504,7 +515,13 @@ function place(f, dx, dy, clip) {
   if (clip) {
     const x0 = Math.max(box.X, clip.X), y0 = Math.max(box.Y, clip.Y);
     const x1 = Math.min(Rect.right(box), Rect.right(clip)), y1 = Math.min(Rect.bottom(box), Rect.bottom(clip));
+    // Case entièrement hors de sa colonne d'arrivée (tableaux de colonnes différentes) : posée dans la colonne, jamais
+    // hors de la page (même règle que Windows).
     if (x1 > x0 && y1 > y0) box = Rect.fromEdges(x0, y0, x1, y1);
+    else if (box.Width > 0 && box.Height > 0) {
+      const ty = Math.min(Math.max(box.Y, clip.Y), Math.max(clip.Y, Rect.bottom(clip) - box.Height));
+      box = Rect.make(clip.X, ty, clip.Width, Math.min(box.Height, clip.Height));
+    }
   }
   return { f, dx, dy, box, ink: Rect.isEmpty(f.Ink) ? f.Ink : shiftRect(f.Ink, dx, dy) };
 }
@@ -737,11 +754,19 @@ function synthesize(out, pc, image, crop) {
     if (s > best) { best = s; yc = y; }
   }
   const paper = paperRow(image, yc);
-  const bodyH = pc.h - FILET;
+  // Filets verticaux tels qu'ils sont sur la page autour de la rangée d'arrivée (même place, même épaisseur, même
+  // encre ; pas d'écriture) ; un filet du tableau effacé là est redessiné avec le trait du filet voisin (comme les
+  // lignes ajoutées, même règle que Windows). Avant : une seule rangée de pixels, un filet pâle y disparaissait.
+  const prof = ruleProfile(image, Math.min(image.h - 1, Math.max(0, Math.trunc((fs + re) / 2))), grayOfColor(paper, image.ch),
+    cutY(dt.RowYs[0]) + FILET, cutY(dt.RowYs[dt.RowYs.length - 1]));
+  const missing = missingRules(prof.has, dt.ColumnXs.map(R), x0, x1);
+  const bodyH = pc.h - FILET, ch = out.ch;
   for (let k = 0; k < bodyH; k++) {
     const y = pc.dst + FILET + k;
     for (let x = 0; x < w; x++) {
-      if (x >= x0 && x < x1 && lum(image, x, yc) < 150) put(out, x, y, image, x, yc);
+      const o = (y * w + x) * ch;
+      if (x >= x0 && x < x1 && prof.has[x]) for (let c = 0; c < ch; c++) out.data[o + c] = prof.ink[x * ch + c];
+      else if (missing && missing[x] >= 0) for (let c = 0; c < ch; c++) out.data[o + c] = prof.ink[missing[x] * ch + c];
       else paint(out, x, y, paper);
     }
   }

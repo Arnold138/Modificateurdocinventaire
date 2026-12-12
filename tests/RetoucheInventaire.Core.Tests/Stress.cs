@@ -594,9 +594,13 @@ public static class Stress
             for (int k = 0; k < project.Pages.Count; k++)
                 foreach (var e in Arrangement.ViewOf(project, plan, k).Lines
                     .Where(e => e.LotBox != null && objSet.Contains(e.Line) && e.Line.MoveTo == null && !e.Line.Deleted && (e.Line.SortedLot ?? "").Trim().Length > 0 && !Lots.IsZero(e.Line) && e.Line.Cells.Any(c => c.Text.Trim().Length > 0))
-                    .OrderBy(e => e.LotBox!.Value.Y))
+                    .OrderBy(e => e.Cells[0].Box.Y))
                 {
-                    if (prev != null && Arrangement.CompareKeys(Arrangement.LotKey(prev.SortedLot), Arrangement.LotKey(e.Line.SortedLot)) > 0)
+                    // Rangée (bloc) qui porte plusieurs numéros différents : on ne peut pas la ranger entière (« Synchroniser »
+                    // ne force rien) ; ses lignes peuvent rester hors de l'ordre (même règle que la version iPad).
+                    bool Mixed(PrintedLine l) => project.Pages.SelectMany(pg => pg.Tables).SelectMany(t => t.Rows).FirstOrDefault(r => r.Lines.Contains(l)) is { } row
+                        && row.Lines.Where(x => Lots.HasCell(x) && (x.SortedLot ?? "").Trim().Length > 0).Select(x => x.SortedLot!.Trim()).Distinct().Count() > 1;
+                    if (prev != null && Arrangement.CompareKeys(Arrangement.LotKey(prev.SortedLot), Arrangement.LotKey(e.Line.SortedLot)) > 0 && !Mixed(prev) && !Mixed(e.Line))
                         fail(step, $"{op} : tri cassé, « {prev.SortedLot} » avant « {e.Line.SortedLot} » page {k + 1}");
                     prev = e.Line;
                 }

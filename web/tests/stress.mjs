@@ -16,7 +16,7 @@ import {
   hasLotCell, itemTable, addLotHere, rowOrder, moveToRow, lotTables, setLotTables, defaultLotChoice, columnWidth, numberBox,
 } from '../core/lots.js';
 import { drawLotColumns, framedRows, frames, frameToggles, closeTables } from '../core/lotcolumn.js';
-import { setExtra, stretch, extraFor, baseHeight, tallExtra } from '../core/layout.js';
+import { setExtra, stretch, extraFor, baseHeight, tallExtra, toBase, baseToPage } from '../core/layout.js';
 import { addBlankPage, blankBase, canBeModel, addColumn, removeColumn, canAddColumn, canRemoveColumn, addedTable, addRows } from '../core/addpage.js';
 import { planArrangement, composePage, unitCrop, viewOf, syncEndPages, lotKey, compareKeys } from '../core/arrange.js';
 import { recomputeTotals } from '../core/totals.js';
@@ -360,7 +360,37 @@ function chooseClient() {
   return null;
 }
 
+/**
+ * Profil « Clergerie » (PROFIL=clergerie) : le travail d'un client dans un gros bloc de lignes (une seule rangée de
+ * beaucoup de lignes) : lignes manuscrites ajoutées ligne par ligne et écrites, petites cases de lot posées ligne par
+ * ligne, numéros tapés, place du numéro dans sa case, Synchroniser, plusieurs lignes d'un coup, texte long.
+ */
+function chooseClergerie() {
+  const all = targets(hasText);
+  if (!all.length) return null;
+  // Lignes des plus grosses rangées (blocs) en priorité.
+  const big = targets((x) => !x.line.Deleted && x.row.Lines.length >= 3);
+  const inBlock = big.length && chance(0.8) ? big : targets((x) => !x.line.Deleted);
+  const r = random();
+  if (r < 0.22) { const x = pick(inBlock.filter((y) => canCopyLine(y.page, y.line))); return x && ['blank', x, { above: chance(0.2), text: chance(0.85) ? `ajout ${word()} manuscrit` : '' }]; }
+  if (r < 0.38) { const x = pick(inBlock.filter((y) => !hasLotCell(y.line) && itemTable(y.table) && y.line.Kind !== 'EnTete')); return x && ['addLotHere', x, {}]; }
+  if (r < 0.55) { const x = pick(inBlock.filter((y) => hasLotCell(y.line))); return x && ['lot', x, { v: chance(0.1) ? '' : String(1 + Math.floor(random() * 80)) }]; }
+  if (r < 0.62) { const x = pick(inBlock.filter((y) => hasLotCell(y.line))); return x && ['align', x, { v: pick(['Middle', 'Bottom', null]) }]; }
+  if (r < 0.68) { const x = pick(inBlock.filter((y) => hasLotCell(y.line))); return x && ['lotPos', x, { v: chance(0.2) ? null : Math.floor(random() * 101) }]; }
+  if (r < 0.72) return ['syncApp', all[0], { page: chance(0.5) ? pick(all).p : null }];
+  if (r < 0.75) { const x = pick(inBlock.filter((y) => canCopyLine(y.page, y.line))); return x && ['addRows', x, { n: pick([1, 3, 5, 10]), above: chance(0.15) && x.o > 0, id: `cl${++pageN}` }]; }
+  if (r < 0.80) { const x = pick(inBlock.filter((y) => canCopyLine(y.page, y.line))); return x && ['type', x, { lines: Array.from({ length: 1 + Math.floor(random() * 3) }, () => `${word()} précision écrite à la main`) }]; }
+  if (r < 0.84) { const x = pick(inBlock.filter((y) => canSplit(y.page, y.line))); return x && ['split', x, {}]; }
+  if (r < 0.87) { const x = pick(inBlock.filter((y) => hasLotCell(y.line))); return x && ['del', x, {}]; }
+  if (r < 0.89) { const x = pick(targets((y) => y.line.Deleted)); return x && ['restore', x, {}]; }
+  if (r < 0.92) { const x = pick(inBlock.filter(addedRow)); return x && ['removeAdded', x, {}]; }
+  if (r < 0.95) { const x = pick(inBlock.filter((y) => y.line.Cells.length > 1)); return x && ['value', x, { c: 1 + Math.floor(random() * (x.line.Cells.length - 1)), v: pick(['10', '250', 'mémoire', '']) }]; }
+  if (r < 0.97) { const x = pick(inBlock.filter((y) => canCopyLine(y.page, y.line))); return x && ['copy', x, {}]; }
+  return ['sync', all[0], { page: null }];
+}
+
 function choose() {
+  if (process.env.PROFIL === 'clergerie' && random() < 0.85) { const c = chooseClergerie(); if (c) return c; }
   if (process.env.PROFIL === 'client' && random() < 0.6) { const c = chooseClient(); if (c) return c; }
   if (process.env.APP && chance(0.4)) return chooseApp();
   if (!process.env.NOADDED && random() < Number(process.env.ADDED ?? 0.25)) return chooseAdded();
@@ -451,6 +481,29 @@ function check(step, op, beforeLots, plan) {
           }
         }
       });
+      // 3 ter. L'écriture d'origine d'une case non retouchée n'est jamais coupée par une bande insérée (agrandissement,
+      //        ligne ajoutée, espace réglé) : sinon le texte imprimé est coupé en deux sur l'image et ne suit plus la case.
+      {
+        t.Rows.forEach((row, r) => { for (const l of row.Lines) for (const f of l.Cells) {
+          // Écriture qui dépasse de sa rangée (main par-dessus un filet) : une ligne ajoutée juste là la coupe forcément.
+          if (r + 1 >= t.RowYs.length || f.Ink?.Y < t.RowYs[r] - 1 || f.Ink?.Y + f.Ink?.Height > t.RowYs[r + 1] + 1) continue;
+          if (row.Inserted || isModified(f) || !f.Ink || !(f.Ink.Height > 8) || f.Ink.Height > f.Box.Height - (l.Extra ?? 0) + 4 || f.Ink.Y < f.Box.Y - 4 || inkAtStart.get(f.Id) === false) continue;
+          const y0 = Math.ceil(f.Ink.Y + 3), y1 = Math.floor(f.Ink.Y + f.Ink.Height - 3);
+          const b0 = toBase(page, y0), b1 = toBase(page, y1);
+          if (b0 === null || b1 === null || b1 - b0 !== y1 - y0) fail(step, `${op} : p${page.Id} écriture de « ${firstText(l).slice(0, 20)} » coupée par une bande (${y0}-${y1} → ${b0}-${b1})`);
+        } });
+      }
+      // 3 bis. Lignes d'une rangée qui ne se recouvrent pas : une ligne agrandie ne descend pas sur le milieu de la suivante
+      //        (sinon la suivante est cachée sous elle à l'écran et ne se touche plus).
+      t.Rows.forEach((row) => {
+        for (let i = 0; i + 1 < row.Lines.length; i++) {
+          const l = row.Lines[i], n = row.Lines[i + 1];
+          if (!l.Cells.length || !n.Cells.length) continue;
+          const bottom = Math.max(...l.Cells.map((f) => f.Box.Y + f.Box.Height));
+          const mid = Math.min(...n.Cells.map((f) => f.Box.Y + (f.Box.Height - (n.Extra ?? 0)) / 2));
+          if (bottom > mid + 1 && !overlapAtStart.has(`${l.Cells[0].Id}|${n.Cells[0].Id}`)) fail(step, `${op} : p${page.Id} « ${firstText(l).slice(0, 20)} » recouvre la ligne suivante « ${firstText(n).slice(0, 20)} » (${bottom.toFixed(0)} > ${mid.toFixed(0)})`);
+        }
+      });
       // 4. Colonne des lots continue jusqu'au dernier objet.
       if (lotsActive(project) && !t.LotsOff) {
         const order = rowOrder(t), framed = new Set(framedRows(t));
@@ -499,16 +552,60 @@ function check(step, op, beforeLots, plan) {
   // 9. Lignes rangées par numéro : à l'écran, de page en page, les numéros ne redescendent jamais
   //    (sauf les lignes posées à la main, les lots 0, les cases vides et les lignes encore vides, qui restent où on les a mis).
   if (project.SortLots) {
+    // Rangée (bloc) qui porte plusieurs numéros différents : on ne peut pas la ranger entière (seul le 1er numéro y reste) ;
+    // « Synchroniser » ne force rien, ses lignes peuvent rester hors de l'ordre.
+    const mixedRow = (l) => { for (const pg of pages()) for (const t of pg.Tables) for (const r of t.Rows) if (r.Lines.includes(l)) return new Set(r.Lines.filter((x) => hasLotCell(x) && (x.SortedLot ?? '').trim()).map((x) => x.SortedLot.trim())).size > 1; return false; };
     const objSet = new Set([...objectLines(project)].map((o) => o.line));
     let prev = null;
     pages().forEach((page, k) => {
       const v = viewOf(project, plan, k);
       const seq = v.lines.filter((e) => e.lotBox && objSet.has(e.line) && !e.line.MoveTo && !e.line.Deleted && (e.line.SortedLot ?? '').trim() && !isZeroLot(e.line) && e.line.Cells.some((c) => c.Text.trim()))
-        .sort((a, b) => a.lotBox.Y - b.lotBox.Y);
+        .sort((a, b) => a.cells[0].box.Y - b.cells[0].box.Y);
       for (const e of seq) {
-        if (prev && compareKeys(lotKey(prev.line.SortedLot), lotKey(e.line.SortedLot)) > 0) fail(step, `${op} : tri cassé, « ${prev.line.SortedLot} » (${firstText(prev.line).slice(0, 20)}) avant « ${e.line.Lot} » (${firstText(e.line).slice(0, 20)}) page ${k + 1}`);
+        if (prev && compareKeys(lotKey(prev.line.SortedLot), lotKey(e.line.SortedLot)) > 0 && !mixedRow(prev.line) && !mixedRow(e.line)) fail(step, `${op} : tri cassé, « ${prev.line.SortedLot} » (${firstText(prev.line).slice(0, 20)}) avant « ${e.line.Lot} » (${firstText(e.line).slice(0, 20)}) page ${k + 1}`);
         prev = e;
       }
+    });
+  }
+  // 10. Écran accessible : chaque ligne (non supprimée) est affichée une fois et une seule, sur une page, avec des cases
+  //     de taille positive dans la page ; sinon on ne peut plus la toucher (clic, « + », case de lot).
+  {
+    const seen = new Map();
+    pages().forEach((page, k) => {
+      const v = viewOf(project, plan, k), H = plan.pages[k].height, W = page.Width;
+      for (const e of v.lines) {
+        if (e.carriedOnly) continue;
+        seen.set(e.line, (seen.get(e.line) ?? 0) + 1);
+        for (const c of e.cells) {
+          const b = c.box;
+          if (((!(b.Width > 0 && b.Height > 0) && c.f.Text.trim()) || b.X < -2 || b.Y < -2 || b.X + b.Width > W + 2 || b.Y + b.Height > H + 2) && !badAtStart.has(c.f.Id))
+            fail(step, `${op} : p${k + 1} case de « ${firstText(e.line).slice(0, 25)} » hors page ou vide (${b.X.toFixed(0)},${b.Y.toFixed(0)} ${b.Width.toFixed(0)}×${b.Height.toFixed(0)} page ${W}×${H})`);
+        }
+        if (e.lotBox) { const b = e.lotBox; if (!(b.Width > 0 && b.Height > 0) || b.Y < -2 || b.Y + b.Height > H + 2) fail(step, `${op} : p${k + 1} case de lot de « ${firstText(e.line).slice(0, 25)} » hors page ou vide`); }
+      }
+      // Aucune case affichée par-dessus une autre (même colonne) : celle du dessous ne se toucherait plus.
+      const cells = v.lines.filter((e) => !e.line.Deleted && !e.carriedOnly).flatMap((e) => e.cells.map((c) => ({ e, c }))).sort((a, b) => a.c.box.Y - b.c.box.Y);
+      for (let i = 0; i < cells.length; i++)
+        for (let j = i + 1; j < cells.length && cells[j].c.box.Y < cells[i].c.box.Y + cells[i].c.box.Height; j++) {
+          const A = cells[i].c, B = cells[j].c;
+          if (A.f.Column !== B.f.Column || cells[i].e.line === cells[j].e.line) continue;
+          const ov = Math.min(A.box.Y + A.box.Height, B.box.Y + B.box.Height) - Math.max(A.box.Y, B.box.Y);
+          const ox = Math.min(A.box.X + A.box.Width, B.box.X + B.box.Width) - Math.max(A.box.X, B.box.X);
+          if (ov > 0.5 * Math.min(A.box.Height, B.box.Height) && Math.min(A.box.Height, B.box.Height) >= 20 && ox > 0 && !badAtStart.has(A.f.Id) && !badAtStart.has(B.f.Id) && !overlapAtStart.has(`${A.f.Id}|${B.f.Id}`) && !overlapAtStart.has(`${B.f.Id}|${A.f.Id}`) && !overlapAtStart.has(`${cells[i].e.line.Cells[0].Id}|${cells[j].e.line.Cells[0].Id}`))
+            fail(step, `${op} : p${k + 1} case « ${firstText(cells[j].e.line).slice(0, 20)} » sous « ${firstText(cells[i].e.line).slice(0, 20)} » (recouverte à l'écran)`);
+        }
+    });
+    const zeroes = new Set(plan.units.filter((u) => u.kind === 'deleted').flatMap((u) => u.lines));
+    pages().forEach((page, k) => {
+      if (page.EndLots) return;
+      page.Tables.forEach((t) => {
+        if (!gridTable(t)) return;
+        for (const row of t.Rows) for (const l of row.Lines) {
+          if (l.Deleted || zeroes.has(l) || l.Cells.length === 0) continue;
+          const n = seen.get(l) ?? 0;
+          if (n !== 1) fail(step, `${op} : p${k + 1} ligne « ${firstText(l).slice(0, 25)} » affichée ${n} fois (inaccessible à l'écran)`);
+        }
+      });
     });
   }
   // 8. Écran : chaque page s'affiche ; chaque objet visible a sa case de lot à l'écran.
@@ -564,6 +661,37 @@ function renderAll(plan) {
   });
 }
 
+// ---------- Traits du tableau sur l'image composée (ce que voit le client) ----------
+
+/**
+ * Pour chaque page : nombre de rangées affichées où un filet vertical du tableau manque (pas d'encre à ± 4 px de la
+ * colonne, au milieu de la rangée) et où le filet horizontal du haut de la rangée manque (sur 3 abscisses).
+ */
+function ruleGaps(plan, imgs) {
+  return pages().map((page, k) => {
+    const img = imgs[k];
+    if (!img) return { v: 0, h: 0, where: [] };
+    const v = viewOf(project, plan, k);
+    const dark = (x, y) => x >= 0 && y >= 0 && x < img.w && y < img.h && img.data[(y * img.w + x) * img.ch] < 185;
+    const near = (x, y, r) => { for (let d = -r; d <= r; d++) if (dark(x + d, y)) return true; return false; };
+    const nearV = (x, y, r) => { for (let d = -r; d <= r; d++) if (dark(x, y + d)) return true; return false; };
+    let gv = 0, gh = 0; const where = [];
+    for (const t of v.tables) {
+      if (!gridTable(t.table)) continue;
+      const ys = t.RowYs;
+      for (let i = 0; i + 1 < ys.length; i++) {
+        const y0 = Math.round(ys[i]), y1 = Math.round(ys[i + 1]);
+        if (y1 - y0 < 12) continue;
+        const ym = (y0 + y1) >> 1;
+        for (const cx of t.ColumnXs) if (!near(Math.round(cx), ym, 4)) { gv++; if (where.length < 3) where.push(`v x${Math.round(cx)} y${ym}`); }
+        const xs = [0.25, 0.5, 0.75].map((f) => Math.round(t.ColumnXs[0] + f * (t.ColumnXs[t.ColumnXs.length - 1] - t.ColumnXs[0])));
+        if (i > 0 && xs.filter((x) => !nearV(x, y0, 5)).length >= 2) { gh++; if (where.length < 3) where.push(`h y${y0}`); }
+      }
+    }
+    return { v: gv, h: gh, where };
+  });
+}
+
 // ---------- Déroulé ----------
 
 // Part des pas « déplacer un lot » (MOVE=1 : beaucoup plus souvent, pour éprouver les déplacements d'une page à l'autre).
@@ -584,11 +712,38 @@ function run(op, x, args) {
     if (op === 'blank' && !res && args.text) live.delete(args.text.split(' ')[1]); // ligne vide refusée : rien de tapé
   } catch (e) { fail(ops.length, `${op} : ERREUR ${e.message}\n${e.stack?.split('\n').slice(1, 4).join('\n')}`); }
   ops.push({ op, t, a: args });
+  if (process.env.TRACEROW) {
+    const [tp, tt, to] = process.env.TRACEROW.split(',').map(Number);
+    const tb = pages()[tp]?.Tables[tt], rr = tb && rowOrder(tb)[to];
+    if (tb && rr !== undefined) console.log(`#${ops.length} ${op} ${JSON.stringify(t)} ${JSON.stringify(args).slice(0, 60)} | r${rr} ${tb.RowYs[rr].toFixed(0)}-${tb.RowYs[rr + 1].toFixed(0)} ` + tb.Rows[rr].Lines.map((l) => `[${l.Deleted ? 'X' : ''}${hasLotCell(l) ? 'L' : ''} ${l.Cells[0].Box.Y.toFixed(0)}+${l.Cells[0].Box.Height.toFixed(0)} x${l.Extra ?? 0}@${(l.ExtraAt ?? 0).toFixed?.(0)} « ${firstText(l).slice(0, 10)} »]`).join(' '));
+  }
   let plan;
   try { plan = lastPlan = after(); check(ops.length, op, beforeLots, plan); if (PIXEL > 0 && ops.length % PIXEL === 0) pixelCheck(ops.length, op); } catch (e) { fail(ops.length, `${op} (après) : ERREUR ${e.message}\n${e.stack?.split('\n').slice(1, 4).join('\n')}`); }
   return plan;
 }
 
+// Cases déjà vides ou hors page à l'import (lecture de la page) : signalées à part, pas à chaque pas.
+const badAtStart = new Set(pages().flatMap((p) => p.Tables.flatMap((t) => t.Rows.flatMap((r) => r.Lines.flatMap((l) => l.Cells)))).filter((f) => !(f.Box.Width > 0 && f.Box.Height > 0)).map((f) => f.Id));
+if (badAtStart.size) console.log(`À l'import : ${badAtStart.size} case(s) de taille nulle`);
+// Écritures déjà coupées à l'ouverture (projet d'une version précédente) : pas comptées.
+const inkAtStart = new Map();
+for (const p of pages()) for (const t of p.Tables) for (const row of t.Rows) for (const l of row.Lines) for (const f of l.Cells) {
+  if (!f.Ink || !(f.Ink.Height > 2)) continue;
+  const y0 = Math.ceil(f.Ink.Y + 3), y1 = Math.floor(f.Ink.Y + f.Ink.Height - 3), b0 = toBase(p, y0), b1 = toBase(p, y1);
+  inkAtStart.set(f.Id, !(b0 === null || b1 === null || b1 - b0 !== y1 - y0));
+}
+const overlapAtStart = new Set();
+for (const p of pages()) for (const t of p.Tables) for (const row of t.Rows) for (let i = 0; i + 1 < row.Lines.length; i++) {
+  const l = row.Lines[i], n = row.Lines[i + 1];
+  if (!l.Cells.length || !n.Cells.length) continue;
+  if (Math.max(...l.Cells.map((f) => f.Box.Y + f.Box.Height)) > Math.min(...n.Cells.map((f) => f.Box.Y + f.Box.Height / 2)) + 1) overlapAtStart.add(`${l.Cells[0].Id}|${n.Cells[0].Id}`);
+}
+for (const p of pages()) {
+  const cs = p.Tables.flatMap((t) => t.Rows.flatMap((r) => r.Lines.flatMap((l) => l.Cells))).sort((a, b) => a.Box.Y - b.Box.Y);
+  for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length && cs[j].Box.Y < cs[i].Box.Y + cs[i].Box.Height; j++)
+    if (cs[i].Column === cs[j].Column && Math.min(cs[i].Box.Y + cs[i].Box.Height, cs[j].Box.Y + cs[j].Box.Height) - cs[j].Box.Y > 0.5 * Math.min(cs[i].Box.Height, cs[j].Box.Height)) overlapAtStart.add(`${cs[i].Id}|${cs[j].Id}`);
+}
+if (overlapAtStart.size) console.log(`À l'import : ${overlapAtStart.size} ligne(s) qui en recouvrent une autre`);
 // Départ : lots sur les pages proposées, synchronisés.
 setLotTables(project, new Set(pages().flatMap((p) => lotTables(p).filter((x) => defaultLotChoice(project, x.table)).map((x) => x.table))));
 createEmptyLots(project);
@@ -596,6 +751,10 @@ fillLotsAutomatically(project);
 lastPlan = after();
 // Comme à l'écran : la page s'affiche (colonne des lots tracée) avant toute manipulation.
 for (const pg of pages()) if (!pg.EndLots) frames(stretch(images.get(pg.Id), pg), pg);
+
+// Traits au départ (le scan peut déjà en manquer) : on contrôle à la fin qu'il n'en manque pas plus.
+const gaps0 = process.env.RULES === '0' ? null : ruleGaps(lastPlan, renderAll(lastPlan));
+const gapsById0 = gaps0 && new Map(pages().map((p, k) => [p.Id, gaps0[k]]));
 
 // Tri par numéro de lot dès le départ (SORT=1) : toutes les manipulations se font sur les lignes triées.
 if (process.env.SORT) run('sortLots', targets(() => true)[0], { on: true });
@@ -632,7 +791,15 @@ mkdirSync(outDir, { recursive: true });
 writeFileSync(join(outDir, 'ops.json'), JSON.stringify({ seed: SEED, video, ops }));
 writeFileSync(join(outDir, 'export.txt'), buildTxt(project).text);
 if (process.env.SAVE) writeFileSync(join(outDir, 'project.json'), JSON.stringify(project));
-renderAll(plan).forEach((img, k) => img && writePgm(join(outDir, `page${k + 1}.pgm`), img));
+const finalImgs = renderAll(plan);
+finalImgs.forEach((img, k) => img && writePgm(join(outDir, `page${k + 1}.pgm`), img));
+if (gapsById0) {
+  const g1 = ruleGaps(plan, finalImgs);
+  pages().forEach((p, k) => {
+    const a = gapsById0.get(p.Id) ?? { v: 0, h: 0 }, b = g1[k];
+    if (!p.EndLots && (b.v > a.v + 2 || b.h > a.h + 2)) fail('fin', `page ${k + 1} (${p.Id}) : traits du tableau manquants ${a.v}→${b.v} verticaux, ${a.h}→${b.h} horizontaux (${b.where.join(', ')})`);
+  });
+}
 if (process.env.COLS) pages().forEach((pg, k) => console.log(`page ${k + 1} ${pg.EndLots ? 'FIN' : pg.Id} tableaux ${pg.Tables.map((t) => Math.round(t.ColumnXs?.[0] ?? -1)).join(',')} colonne lots ${Math.round(columnWidth(pg))} hauteurs texte ${[...new Set(pg.Tables.flatMap((t) => t.Rows.flatMap((r) => r.Lines.map((l) => Math.round(l.Cells[0]?.FontSize ?? 0)))))].sort((x, y) => x - y).slice(0, 8).join('/')}`));
 if (process.env.FRAMES) pages().forEach((pg, k) => { if (pg.EndLots) return; const img = stretch(imageOf(pg), pg); for (const f of frames(img, pg)) console.log(`page ${k + 1} cadre left ${f.left} right ${f.right} vThick ${f.vThick} hThick ${f.hThick} couleur ${f.color} rangées ${f.rows.length}`); });
 if (process.env.UNITS) plan.pages.forEach((pp, k) => { const us = pp.pieces.filter((x) => x.kind === 'unit'); if (us.length) console.log(`page ${k + 1} : ${us.length} lots 0 recollés : ` + us.slice(0, 6).map((x) => `[p${x.unit.p + 1} « ${firstText(x.unit.object).slice(0, 18)} » shift ${x.unit.shift.join('/')} src ${x.unit.table.ColumnXs.slice(0, 2).map(Math.round)} dst ${x.unit.dest.table.ColumnXs.slice(0, 2).map(Math.round)}]`).join(' ')); });

@@ -75,16 +75,57 @@ public static class Integrity
                 foreach (var o in Lots.ObjectLines(project))
                     if (!Lots.HasCell(o.Line)) Add($"lot|{o.Line.Cells.FirstOrDefault()?.Id}", $"« {Short(o.Line.FirstText)} » : objet sans case de lot");
             var plan = Arrangement.Build(project);
+            var shown = new Dictionary<PrintedLine, int>();
             if (plan.Pages.Count == project.Pages.Count)
                 for (int k = 0; k < project.Pages.Count; k++)
                 {
                     if (plan.Pages[k].Height <= 0) Add($"plan|{project.Pages[k].Id}", $"page {k + 1} : hauteur {plan.Pages[k].Height}");
                     var v = Arrangement.ViewOf(project, plan, k);
+                    // Écran : chaque case affichée dans la page, et aucune case de texte recouverte par une autre (sinon on ne
+                    // peut plus la toucher).
+                    foreach (var e in v.Lines.Where(e => !e.CarriedOnly))
+                    {
+                        shown[e.Line] = shown.GetValueOrDefault(e.Line) + 1;
+                        foreach (var c in e.Cells)
+                            if (c.Field.Text.Trim().Length > 0 && (c.Box.Width <= 0 || c.Box.Height <= 0 || c.Box.Left < -2 || c.Box.Top < -2 || c.Box.Right > v.Width + 2 || c.Box.Bottom > v.Height + 2))
+                                Add($"hors|{c.Field.Id}", $"page {k + 1} : « {Short(e.Line.FirstText)} » hors de la page à l'écran");
+                    }
+                    var cells = v.Lines.Where(e => !e.CarriedOnly && !e.Line.Deleted).SelectMany(e => e.Cells.Select(c => (e.Line, c))).OrderBy(x => x.c.Box.Top).ToList();
+                    for (int i = 0; i < cells.Count; i++)
+                        for (int j = i + 1; j < cells.Count && cells[j].c.Box.Top < cells[i].c.Box.Bottom; j++)
+                        {
+                            var (la, A) = cells[i];
+                            var (lb, B) = cells[j];
+                            if (la == lb || A.Field.Column != B.Field.Column) continue;
+                            double ov = Math.Min(A.Box.Bottom, B.Box.Bottom) - Math.Max(A.Box.Top, B.Box.Top);
+                            double ox = Math.Min(A.Box.Right, B.Box.Right) - Math.Max(A.Box.Left, B.Box.Left);
+                            double mh = Math.Min(A.Box.Height, B.Box.Height);
+                            // Deux lignes déjà l'une sur l'autre sur le scan (lecture parasite par-dessus une ligne) : pas une casse.
+                            var ba = PageLayout.BaseBox(la, A.Field); var bb = PageLayout.BaseBox(lb, B.Field);
+                            bool onScan = la.Cells.Count > 0 && lb.Cells.Count > 0 && project.Pages.Any(pg => pg.AllLines().Contains(la) && pg.AllLines().Contains(lb))
+                                && Math.Min(ba.Bottom, bb.Bottom) - Math.Max(ba.Top, bb.Top) > 0.3 * Math.Min(ba.Height, bb.Height);
+                            if (mh >= 20 && ov > 0.5 * mh && ox > 0 && !onScan)
+                                Add($"recouverte|{A.Field.Id}|{B.Field.Id}", $"page {k + 1} : « {Short(lb.FirstText)} » cachée sous « {Short(la.FirstText)} »");
+                        }
                     if (Lots.IsActive(project))
                         foreach (var e in v.Lines)
                             if (!e.CarriedOnly && Lots.HasCell(e.Line) && !e.Table.LotsOff && e.LotBox is null)
                                 Add($"ecran|{e.Line.Cells.FirstOrDefault()?.Id}", $"page {k + 1} : « {Short(e.Line.FirstText)} » sans case de lot à l'écran");
                 }
+            // Chaque ligne (pas supprimée) est affichée une fois, sur une page : sinon elle a disparu de l'écran.
+            if (plan.Pages.Count == project.Pages.Count)
+            {
+                var gone = plan.Units.Where(u => u.Kind == "deleted").SelectMany(u => u.Lines).ToHashSet();
+                for (int k = 0; k < project.Pages.Count; k++)
+                {
+                    var page = project.Pages[k];
+                    if (page.EndLots) continue;
+                    foreach (var t in page.Tables.Where(t => t.HasGrid && t.RowYs.Count >= 2 && t.ColumnXs.Count >= 2))
+                        foreach (var l in t.Rows.SelectMany(r => r.Lines))
+                            if (!l.Deleted && !gone.Contains(l) && l.Cells.Count > 0 && shown.GetValueOrDefault(l) != 1)
+                                Add($"invisible|{l.Cells[0].Id}", $"page {k + 1} : « {Short(l.FirstText)} » {(shown.GetValueOrDefault(l) == 0 ? "disparue de l'écran" : "affichée deux fois")}");
+                }
+            }
             TxtExporter.Build(project);
         }
         catch (Exception e) { Add("plan", $"mise en page impossible à calculer ({e.GetType().Name} : {e.Message})"); }

@@ -2908,6 +2908,8 @@ public sealed partial class MainWindow : Window
         // Lignes au texte tapé : hauteur recalculée (coupure des lignes comme la zone de saisie : une rangée calculée trop
         // courte laissait le texte déborder sur la suivante). Seulement agrandies.
         Lots.SetNarrowing(_project);
+        // Lignes agrandies posées par-dessus une ligne vide (version précédente) : remises juste sous leur texte.
+        foreach (var pg in _project.Pages) repaired |= PageLayout.ReseatExtras(pg);
         repaired |= GrowTypedLines();
         await ShowPageAsync(0);
         Baseline("ouverture");

@@ -281,15 +281,27 @@ public static class Arrangement
                         });
                         continue;
                     }
+                    var claimed = new HashSet<PrintedLine>();
                     foreach (var u in found)
                     {
-                        int first = lines.IndexOf(u.Lines[0]), last = lines.IndexOf(u.Lines[^1]);
-                        int top = first > 0 ? GapMid(lines[first - 1], lines[first]) : CutY(table.RowYs[r]) + Filet;
-                        int bottom = last + 1 < lines.Count ? GapMid(lines[last], lines[last + 1]) : CutY(table.RowYs[r + 1]);
+                        // Bornes prises sur TOUTES les lignes de la rangée : une ligne vide (ligne ajoutée pas encore écrite,
+                        // ligne manuscrite) juste au-dessus ou en dessous reste à sa place ; une ligne vide entre deux lignes
+                        // de l'objet part avec lui. Avant, elle était découpée avec l'objet sans être recollée : elle
+                        // disparaissait de l'écran et on ne pouvait plus la toucher.
+                        var all = row.Lines;
+                        int first = all.IndexOf(u.Lines[0]), last = all.IndexOf(u.Lines[^1]);
+                        int top = first > 0 ? GapMid(all[first - 1], all[first]) : CutY(table.RowYs[r]) + Filet;
+                        int bottom = last + 1 < all.Count ? GapMid(all[last], all[last + 1]) : CutY(table.RowYs[r + 1]);
                         if (bottom <= top) continue;
+                        // Et toute ligne dont le milieu tombe dans le morceau (ligne parasite lue par-dessus une autre) ; une
+                        // ligne n'appartient qu'à un seul morceau (une ligne prise par le précédent part avec lui).
+                        var own = all.Where((l, k) => !claimed.Contains(l) && ((k >= first && k <= last) || (l.Cells.Count > 0 && CenterY(l, l.Cells[0]) >= top && CenterY(l, l.Cells[0]) < bottom))).ToList();
+                        if (!own.Contains(u.Object)) continue;
+                        claimed.UnionWith(own);
                         units.Add(new Unit
                         {
-                            P = p, Page = page, Ti = ti, Table = table, R = r, Kind = u.Kind, Object = u.Object, Lines = u.Lines, Title = u.Title,
+                            P = p, Page = page, Ti = ti, Table = table, R = r, Kind = u.Kind, Object = u.Object, Title = u.Title,
+                            Lines = own,
                             Whole = false, Top = top, BodyTop = top, Bottom = bottom,
                         });
                     }
@@ -542,13 +554,13 @@ public static class Arrangement
                     if (r >= n) continue;
                     int s0 = Math.Max(A, CutY(t.RowYs[r])), s1 = Math.Min(B, CutY(t.RowYs[r + 1]));
                     var cuts = cutting.Where(u => u.P == p && u.Ti == ti && u.R == r).OrderBy(u => u.Top).ToList();
-                    if (template is null)
-                        foreach (var u in moving.Where(u => u.Dest.P == p && u.Dest.Ti == ti && u.Dest.R == r && u.Dest.Before)) { pieces.Add(new Piece { Unit = u, Dst = dst, H = u.Height }); dst += u.Height; }
+                    // Lignes rangées ou déplacées à la main : recollées ici, même quand les lots 0 vont sur une page « lots de fin »
+                    // (avant : rien n'était recollé dans ce mode, les lignes disparaissaient de l'écran).
+                    foreach (var u in moving.Where(u => u.EndPage < 0 && u.Dest.P == p && u.Dest.Ti == ti && u.Dest.R == r && u.Dest.Before)) { pieces.Add(new Piece { Unit = u, Dst = dst, H = u.Height }); dst += u.Height; }
                     int y = s0;
                     foreach (var u in cuts) { Copy(y, Math.Max(y, u.Top)); y = Math.Max(y, u.Bottom); }
                     Copy(y, s1);
-                    if (template is null)
-                        foreach (var u in moving.Where(u => u.Dest.P == p && u.Dest.Ti == ti && u.Dest.R == r && !u.Dest.Before)) { pieces.Add(new Piece { Unit = u, Dst = dst, H = u.Height }); dst += u.Height; }
+                    foreach (var u in moving.Where(u => u.EndPage < 0 && u.Dest.P == p && u.Dest.Ti == ti && u.Dest.R == r && !u.Dest.Before)) { pieces.Add(new Piece { Unit = u, Dst = dst, H = u.Height }); dst += u.Height; }
                 }
                 cursor = B;
             }
@@ -639,7 +651,14 @@ public static class Arrangement
         if (clip is RectD c)
         {
             double x0 = Math.Max(box.Left, c.Left), y0 = Math.Max(box.Top, c.Top), x1 = Math.Min(box.Right, c.Right), y1 = Math.Min(box.Bottom, c.Bottom);
+            // Case entièrement hors de sa colonne d'arrivée (tableaux de colonnes différentes) : posée dans la colonne,
+            // jamais hors de la page.
             if (x1 > x0 && y1 > y0) box = RectD.FromEdges(x0, y0, x1, y1);
+            else if (box.Width > 0 && box.Height > 0)
+            {
+                double ty = Math.Min(Math.Max(box.Top, c.Top), Math.Max(c.Top, c.Bottom - box.Height));
+                box = new RectD(c.Left, ty, c.Width, Math.Min(box.Height, c.Height));
+            }
         }
         return new ViewCell(f, dx, dy, box, f.Ink.IsEmpty ? f.Ink : Shift(f.Ink, dx, dy));
     }
@@ -940,13 +959,21 @@ public static class Arrangement
             if (s > best) { best = s; yc = y; }
         }
         var paper = PaperRow(image, yc);
-        int bodyH = pc.H - Filet;
+        // Filets verticaux tels qu'ils sont sur la page autour de la rangée d'arrivée (même place, même épaisseur, même
+        // encre ; pas d'écriture) ; un filet du tableau effacé là est redessiné avec le trait du filet voisin (comme les
+        // lignes ajoutées). Avant : une seule rangée de pixels, un filet pâle y disparaissait sur toute la ligne recollée.
+        var prof = PageLayout.RuleProfile(image, Math.Clamp((fs + re) / 2, 0, image.Height - 1), PageLayout.Gray(paper),
+            CutY(dt.RowYs[0]) + Filet, CutY(dt.RowYs[^1]));
+        var missing = PageLayout.MissingRules(prof.Has, dt.ColumnXs.Select(R).ToList(), x0, x1);
+        int bodyH = pc.H - Filet, ch = output.Channels;
         for (int k = 0; k < bodyH; k++)
         {
             int y = pc.Dst + Filet + k;
             for (int x = 0; x < w; x++)
             {
-                if (x >= x0 && x < x1 && Lum(image, x, yc) < 150) Put(output, x, y, image, x, yc);
+                int o = (y * w + x) * ch;
+                if (x >= x0 && x < x1 && prof.Has[x]) Array.Copy(prof.Ink, x * ch, output.Data, o, ch);
+                else if (missing != null && missing[x] >= 0) Array.Copy(prof.Ink, missing[x] * ch, output.Data, o, ch);
                 else Paint(output, x, y, paper);
             }
         }

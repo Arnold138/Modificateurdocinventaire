@@ -134,6 +134,29 @@ public static class PageLayout
     }
 
     /// <summary>
+    /// Réparation à l'ouverture (projets d'une version précédente) : une ligne agrandie dont la bande est passée sous une
+    /// ligne vide de sa rangée (ligne ajoutée pas encore écrite) recouvrait cette ligne ; sa bande est reposée juste sous
+    /// son texte, la ligne vide redescend. Vrai si une page a changé.
+    /// </summary>
+    public static bool ReseatExtras(Page page)
+    {
+        bool changed = false;
+        foreach (var row in page.Tables.SelectMany(t => t.Rows))
+            for (int i = 0; i < row.Lines.Count; i++)
+            {
+                var line = row.Lines[i];
+                if (line.Extra <= 0) continue;
+                bool covers = row.Lines.Skip(i + 1).Any(l => l.Cells.Any(c => BaseBox(l, c).Height >= 2 && BaseBox(l, c).CenterY < line.ExtraAt));
+                if (!covers) continue;
+                int extra = line.Extra, old = line.ExtraAt;
+                SetExtra(page, line, 0);
+                SetExtra(page, line, extra);
+                changed |= line.ExtraAt != old;
+            }
+        return changed;
+    }
+
+    /// <summary>
     /// Ordonnée de la bande : au milieu de l'interligne sous le texte de la ligne (entre son encre et la ligne
     /// suivante de la rangée, ou le filet du bas), là où le scan ne contient que le papier et les filets verticaux.
     /// </summary>
@@ -141,18 +164,31 @@ public static class PageLayout
     {
         double a = line.Cells.Where(c => !c.Ink.IsEmpty).Select(c => c.Ink.Bottom).DefaultIfEmpty(line.Bounds.CenterY).Max();
         double b = line.Bounds.Bottom;
-        int hi = int.MaxValue;
+        int hi = int.MaxValue, nextMid = int.MaxValue;
         foreach (var t in page.Tables)
             for (int r = 0; r < t.Rows.Count; r++)
             {
                 int i = t.Rows[r].Lines.IndexOf(line);
                 if (i < 0) continue;
-                var below = t.Rows[r].Lines.Skip(i + 1).SelectMany(l => l.Cells).Where(c => !c.Ink.IsEmpty).Select(c => c.Ink.Top).ToList();
+                // Écriture d'une ligne précédente qui descend plus bas (ligne lue par-dessus une autre) : pas coupée non plus.
+                foreach (var l in t.Rows[r].Lines.Take(i))
+                    foreach (var c in l.Cells.Where(c => !c.Ink.IsEmpty && c.Ink.Top < a && c.Ink.Bottom > a))
+                        a = Math.Min(c.Ink.Bottom, r + 1 < t.RowYs.Count ? t.RowYs[r + 1] - 4 : c.Ink.Bottom);
+                // Haut des lignes suivantes : leur encre, ou leur case quand elles sont encore vides (ligne vide ajoutée,
+                // ligne manuscrite à écrire) : sans ça la bande passait sous elles et la ligne qui grandit les recouvrait.
+                // (Cases sans hauteur : lecture parasite, ignorées.)
+                var next = t.Rows[r].Lines.Skip(i + 1).Select(l => (l, Cells: l.Cells.Where(c => PageLayout.BaseBox(l, c).Height >= 2).ToList())).Where(x => x.Cells.Count > 0).ToList();
+                var below = next.SelectMany(x => x.Cells.Select(c => c.Ink.IsEmpty ? PageLayout.BaseBox(x.l, c).Top : c.Ink.Top)).ToList();
                 b = below.Count > 0 ? below.Min() : (r + 1 < t.RowYs.Count ? t.RowYs[r + 1] - 4 : b);
-                if (r + 1 < t.RowYs.Count) hi = (int)Math.Floor(t.RowYs[r + 1]) - 3;
+                foreach (var x in next) nextMid = Math.Min(nextMid, (int)Math.Floor(x.Cells.Min(c => PageLayout.BaseBox(x.l, c).CenterY)) - 1);
+                if (r + 1 < t.RowYs.Count) hi = Math.Min(hi, (int)Math.Floor(t.RowYs[r + 1]) - 3);
             }
-        // Toujours dans la rangée de la ligne (au-dessus de son filet du bas) : sinon c'est la rangée suivante qui grandirait.
-        return Math.Min(hi, b > a ? (int)Math.Floor((a + b) / 2) : (int)Math.Floor(a));
+        // Toujours dans la rangée de la ligne (au-dessus de son filet du bas) et au-dessus du milieu des lignes suivantes
+        // (sinon c'est la rangée suivante qui grandirait, ou la ligne recouvrirait celles d'en dessous) ; jamais dans sa
+        // propre écriture (sauf ligne suivante déjà posée dessus sur le scan).
+        int at = Math.Min(hi, b > a ? (int)Math.Floor((a + b) / 2) : (int)Math.Floor(a));
+        if (nextMid >= (int)Math.Floor(a)) at = Math.Min(at, nextMid);
+        return at;
     }
 
     /// <summary>
@@ -308,35 +344,72 @@ public static class PageLayout
     /// filet, n'y est pas) ; son encre est celle de la rangée médiane. Donne aussi le bord gauche ou droit d'un tableau qui
     /// n'est pas une colonne lue.
     /// </summary>
-    internal static (byte[] Ink, bool[] Has) RuleProfile(Raster img, int anchor, int paperGray)
+    internal static (byte[] Ink, bool[] Has) RuleProfile(Raster img, int anchor, int paperGray, int lo = 0, int hi = int.MaxValue)
     {
         int w = img.Width, ch = img.Channels, H = img.Height;
-        int a = Math.Max(0, anchor - 64), b = Math.Min(H, anchor + 64);
+        // [lo, hi[ : hauteur du tableau quand on la connaît (rien de ce qui est au-dessus ou au-dessous ne compte).
+        int a = Math.Max(Math.Max(0, lo), anchor - 64), b = Math.Min(Math.Min(H, hi), anchor + 64);
+        if (b - a < 8) { a = Math.Max(0, anchor - 64); b = Math.Min(H, anchor + 64); }
+        // Rangée de filet horizontal : un long trait continu (au moins le cinquième de la largeur).
         var rule = new bool[b - a];
         for (int y = a; y < b; y++)
         {
-            int dark = 0;
-            for (int x = 0; x < w; x++) if (Gray(img, x, y) < 150) dark++;
-            rule[y - a] = dark * 3 > w;
+            int run = 0, best = 0, gap = 0;
+            for (int x = 0; x < w; x++)
+            {
+                if (Gray(img, x, y) < 150) { run += gap + 1; gap = 0; if (run > best) best = run; }
+                else if (run > 0 && ++gap > 2) { run = 0; gap = 0; }
+            }
+            rule[y - a] = best * 5 > w;
         }
-        var rows = new List<int>();
-        for (int y = a; y < b; y++)
+        bool Near(int y) { for (int d = -3; d <= 3; d++) if (y + d >= a && y + d < b && rule[y + d - a]) return true; return false; }
+        // Rangées au-dessus et au-dessous de l'ajout, à part, et prises dans LA rangée du tableau où il se fait (jusqu'à son
+        // filet) : en haut ou en bas d'un tableau, ou dans un petit tableau, rien de ce qui est hors du tableau ne compte.
+        // Une rangée trop basse (moins de 8 rangées de pixels) : on continue dans la rangée voisine.
+        List<int> Side(int from, int step)
         {
-            bool near = false;
-            for (int d = -3; d <= 3 && !near; d++) near = y + d >= a && y + d < b && rule[y + d - a];
-            if (!near) rows.Add(y);
+            var list = new List<int>();
+            int y = from;
+            while (y >= a && y < b && Near(y)) y += step; // filet sous l'ajout : sauté
+            for (; y >= a && y < b; y += step)
+            {
+                if (Near(y))
+                {
+                    if (list.Count >= 8) break;
+                    continue;
+                }
+                list.Add(y);
+            }
+            return list;
         }
-        if (rows.Count < 8) { rows.Clear(); for (int y = a; y < b; y++) rows.Add(y); }
+        var above = Side(anchor - 1, -1);
+        above.Reverse();
+        var below = Side(anchor, 1);
+        if (above.Count < 8 && below.Count < 8) { above.Clear(); below.Clear(); for (int y = a; y < b; y++) (y < anchor ? above : below).Add(y); }
         var ink = new byte[w * ch];
         var has = new bool[w];
-        int n = rows.Count;
-        var g = new (int G, int Y)[n];
+        var ga = new (int G, int Y)[above.Count];
+        var gb = new (int G, int Y)[below.Count];
+        int Cmp((int G, int Y) p, (int G, int Y) q) => p.G != q.G ? p.G.CompareTo(q.G) : p.Y.CompareTo(q.Y);
         for (int x = 0; x < w; x++)
         {
-            for (int i = 0; i < n; i++) g[i] = (Gray(img, x, rows[i]), rows[i]);
-            Array.Sort(g, (p, q) => p.G != q.G ? p.G.CompareTo(q.G) : p.Y.CompareTo(q.Y));
-            has[x] = g[n * 3 / 4].G < paperGray - 60;
-            Array.Copy(img.Data, (g[n / 2].Y * w + x) * ch, ink, x * ch, ch);
+            int na = above.Count, nb = below.Count;
+            bool hasA = false, hasB = false;
+            if (na >= 8)
+            {
+                for (int i = 0; i < na; i++) ga[i] = (Gray(img, x, above[i]), above[i]);
+                Array.Sort(ga, Cmp);
+                hasA = ga[na * 3 / 4].G < paperGray - 60;
+            }
+            if (nb >= 8)
+            {
+                for (int i = 0; i < nb; i++) gb[i] = (Gray(img, x, below[i]), below[i]);
+                Array.Sort(gb, Cmp);
+                hasB = gb[nb * 3 / 4].G < paperGray - 60;
+            }
+            has[x] = hasA || hasB;
+            int row = hasA ? ga[na / 2].Y : hasB ? gb[nb / 2].Y : (na >= 8 ? ga[na / 2].Y : nb > 0 ? (nb >= 8 ? gb[nb / 2].Y : below[0]) : (na > 0 ? above[0] : Math.Clamp(anchor, 0, H - 1)));
+            Array.Copy(img.Data, (row * w + x) * ch, ink, x * ch, ch);
         }
         return (ink, has);
     }

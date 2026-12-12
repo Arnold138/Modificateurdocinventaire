@@ -13,7 +13,7 @@ import { decodeText, parseDelimited, readXlsx, buildDataPage } from './core/impo
 import { packProject, unpackProject, EXTENSION } from './core/store.js';
 import { itemTable, addLotHere, objectLines, lotsActive, numberLots, clearLots, setLot, resyncLots, removeLot, addLot, repairName, naturalCompare, createEmptyLots, fillLotsAutomatically, emptyLots, isZeroLot, rowOrder, lotTables, defaultLotChoice, setLotTables, lotPosAt } from './core/lots.js';
 import { unzipSync } from './vendor/fflate.js';
-import { stretch, setExtra, baseHeight, totalExtra } from './core/layout.js';
+import { stretch, setExtra, baseHeight, totalExtra, reseatExtras } from './core/layout.js';
 import { toggleStrike, isStruck, setColor, RED, BLACK, TEXT_COLORS } from './core/strikes.js';
 import { planArrangement, viewOf, composePage, unitCrop, pageArranged, mapY, unmapY, syncEndPages } from './core/arrange.js';
 import { recomputeTotals, isComputedCell, computedValue } from './core/totals.js';
@@ -1506,7 +1506,10 @@ async function loadProjectById(id) {
   const note = await repairPages();
   // Lignes au texte tapé : hauteur recalculée (coupure des lignes comme la zone de saisie), seulement agrandies.
   setNarrowing(state.project);
-  const grown = growTypedLines();
+  // Lignes agrandies posées par-dessus une ligne vide (version précédente) : remises juste sous leur texte.
+  let reseated = false;
+  for (const p of pages()) reseated = reseatExtras(p) || reseated;
+  const grown = growTypedLines() || reseated;
   await showPage(0);
   if (note) status(note);
   if (note || grown) scheduleSave();

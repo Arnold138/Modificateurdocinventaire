@@ -27,7 +27,8 @@ import { copyLine, splitAt, splitTypedText, removeAddedRow, canCopyLine, canSpli
 import { lotTables, tableHasObjects, setLotTables } from '../core/lots.js';
 import { carryOver, allLines as linesOf, looksLikeTotal } from '../core/model.js';
 import { detectPage } from '../core/imaging.js';
-import { totalExtra, baseHeight, tallExtra } from '../core/layout.js';
+import { totalExtra, baseHeight, tallExtra, reseatExtras, baseBox } from '../core/layout.js';
+import { hasLotCell as hasLotCellT } from '../core/lots.js';
 import { addBlankPage, blankBase, canBeModel, addColumn, removeColumn, canRemoveColumn, addRows } from '../core/addpage.js';
 import { repairPending, untouched, regrid } from '../core/pagerepair.js';
 import { setNarrowing, narrowOf, wrapWidth, snapshotSort } from '../core/lots.js';
@@ -1159,6 +1160,33 @@ test('Ligne ajoutée : mêmes filets que la page à cet endroit (bord gauche, é
   let thick = 0;
   for (let y = 148; y < 153; y++) if (P(180, y) < 150) thick++;
   check(thick === 2, `filet du haut : 2 px, sans le trait d'écriture (${thick})`);
+});
+
+test('Ligne vide jamais cachée ni perdue (bande sous le texte, lignes rangées autour)', () => {
+  const p = fromPages(['page1']);
+  const page = p.Pages[0];
+  const row = page.Tables.flatMap((t) => t.Rows).sort((x, y) => y.Lines.length - x.Lines.length)[0];
+  const a = row.Lines[0], blank = row.Lines[1];
+  for (const c of blank.Cells) { c.Text = ''; c.Ink = { X: 0, Y: 0, Width: 0, Height: 0 }; }
+  a.Cells[0].Text += '\nune précision\nencore une\net une autre';
+  setExtra(page, a, 90);
+  const bottom = Math.max(...a.Cells.map((c) => c.Box.Y + c.Box.Height));
+  const mid = () => Math.min(...blank.Cells.map((c) => Rect.cy(baseBox(blank, c))));
+  check(bottom <= mid() + 1, `la ligne agrandie ne recouvre pas la ligne vide (${bottom.toFixed(0)} ≤ ${mid().toFixed(0)})`);
+  setExtra(page, a, 0); setExtra(page, a, 90);
+  a.ExtraAt = Math.trunc(mid() + 20);
+  check(reseatExtras(page), 'réparation faite');
+  check(a.ExtraAt < mid(), 'bande remise au-dessus de la ligne vide');
+  numberLots(p, 1);
+  const objs = row.Lines.filter((l) => hasLotCellT(l));
+  if (objs.length >= 2) { setLot(p, objs[0], '900'); setLot(p, objs[objs.length - 1], '1'); }
+  p.SortLots = true; snapshotSort(p);
+  const plan = planArrangement(p);
+  const seen = new Map();
+  p.Pages.forEach((pg, k) => viewOf(p, plan, k).lines.filter((e) => !e.carriedOnly).forEach((e) => seen.set(e.line, (seen.get(e.line) ?? 0) + 1)));
+  const gone = new Set(plan.units.filter((u) => u.kind === 'deleted').flatMap((u) => u.lines));
+  const lost = page.Tables.flatMap((t) => t.Rows.flatMap((r) => r.Lines)).filter((l) => !l.Deleted && !gone.has(l) && l.Cells.length && seen.get(l) !== 1);
+  eq(0, lost.length, 'aucune ligne disparue de l\'écran');
 });
 
 test('Numéro de lot trop long : Synchroniser ne plante plus', () => {
