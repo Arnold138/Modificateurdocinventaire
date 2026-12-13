@@ -1255,16 +1255,16 @@ public sealed class PageView
             if (s is null) continue;
             var c = InkLines.ClusterAt(_image, vt.ColumnXs, (int)Math.Floor(s.Top), (int)Math.Ceiling(s.Bottom), (int)y);
             if (c is null) return false;
-            var (top, bottom, inks) = c.Value;
+            var (cTop, cBottom, inks) = c.Value;
             foreach (var pl in _place.Values)
             {
                 var b = pl.Cell.Box;
-                if (b.Right > vt.ColumnXs[0] && b.Left < vt.ColumnXs[^1] && Math.Min(bottom, b.Bottom) - Math.Max(top, b.Top) >= 0.4 * (bottom - top))
+                if (b.Right > vt.ColumnXs[0] && b.Left < vt.ColumnXs[^1] && Math.Min(cBottom, b.Bottom) - Math.Max(cTop, b.Top) >= 0.4 * (cBottom - cTop))
                     return false; // déjà une case : on l'ouvre
             }
-            int? pTop = _unmapY(top), pBottom = _unmapY(bottom);
+            int? pTop = _unmapY(cTop), pBottom = _unmapY(cBottom);
             if (pTop is null || pBottom is null || pBottom <= pTop) return false;
-            int dy = pTop.Value - top;
+            int dy = pTop.Value - cTop;
             Trace($"clic sur une écriture sans ligne ({x:0},{y:0}) → ligne {pTop}-{pBottom}");
             InkLineRequested?.Invoke(this, vt.Table, s.R, pTop.Value, pBottom.Value, inks.Select(k => k.IsEmpty ? k : k with { Y = k.Y + dy }).ToList());
             return true;
