@@ -4,8 +4,9 @@ namespace RetoucheInventaire.Core.Model;
 public static class PageEdits
 {
     /// <summary>
-    /// Verrouille le texte hors tableau et tout champ dont le centre tombe dans une zone verrouillée
-    /// (signature, tampon). Un champ verrouillé reprend son texte d'origine.
+    /// Verrouille tout champ dont le centre tombe dans une zone verrouillée (signature, tampon) ; un champ verrouillé
+    /// reprend son texte d'origine. Le texte hors tableau n'est plus verrouillé : tout ce qui est écrit se modifie
+    /// (avant, « 1 vieux coffre-fort » ou « DANS LE MAGASIN: » au-dessus d'un tableau mal repéré restaient intouchables).
     /// </summary>
     public static void ApplyLocks(Page page)
     {
@@ -13,7 +14,7 @@ public static class PageEdits
             foreach (var f in line.Cells)
             {
                 bool inZone = page.LockZones.Any(z => z.Contains(f.Box.CenterX, f.Box.CenterY));
-                f.Locked = line.OutsideTable || inZone;
+                f.Locked = inZone;
                 if (f.Locked && f.IsModified) f.Text = f.OriginalText;
             }
     }

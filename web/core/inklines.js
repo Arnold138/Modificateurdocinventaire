@@ -95,15 +95,23 @@ function span(l) {
   return !Rect.isEmpty(ink) ? ink : l.Cells.reduce((a, f) => Rect.union(a, f.Box), Rect.empty());
 }
 
+/** Le paquet est (au moins pour 40 % de sa hauteur) sur les lignes existantes, ensemble, ou sur une case tapée. */
 function covered(row, top, bottom) {
+  const spans = [];
   for (const l of row.Lines) {
     if (l.Cells.some((f) => isModified(f) && Math.min(bottom, f.Box.Y + f.Box.Height) - Math.max(top, f.Box.Y) >= 0.4 * (bottom - top))) return true;
     const s = span(l);
     if (Rect.isEmpty(s)) continue;
-    const o = Math.min(bottom, s.Y + s.Height) - Math.max(top, s.Y);
-    if (o >= 0.4 * (bottom - top)) return true;
+    const a = Math.max(top, s.Y), b = Math.min(bottom, s.Y + s.Height);
+    if (b > a) spans.push([a, b]);
   }
-  return false;
+  let total = 0, end = -Infinity;
+  for (const [a, b] of spans.sort((x, y) => x[0] - y[0])) {
+    const s0 = Math.max(a, end);
+    if (b > s0) total += b - s0;
+    end = Math.max(end, b);
+  }
+  return total >= 0.4 * (bottom - top);
 }
 
 function newLine(t, row, top, bottom, inks, nCols, lo, hi) {
@@ -179,6 +187,25 @@ export function addInkLineAt(page, t, r, top, bottom, inks) {
   }
   if (at0 < 0) row.Lines.push(line); else row.Lines.splice(at0, 0, line);
   trim(row, line);
+  return line;
+}
+
+/**
+ * Écriture cliquée hors des tableaux (titre, note, en-tête…) qui n'est sur aucune ligne : une ligne libre qui la couvre
+ * (même règle que Windows).
+ */
+export function addLooseInkLine(page, ink) {
+  const ids = new Set([...allFields(page)].map((f) => f.Id));
+  let n = 0, id;
+  do id = `${page.Id}-l${n++}`; while (ids.has(id));
+  const pad = Math.max(2, 0.2 * ink.Height);
+  const line = { Kind: 'Ignoree', KindChosenByUser: false, OutsideTable: true, Cells: [], Lot: '', LotManual: false, NoLot: false, ForceLot: false, Extra: 0, ExtraAt: 0 };
+  line.Cells.push(newField({
+    Id: id, Column: 0, Ink: ink,
+    Box: Rect.fromEdges(ink.X - 2, ink.Y - pad, ink.X + ink.Width + 2, ink.Y + ink.Height + pad),
+    FontSize: Math.max(6, ink.Height / 1.05),
+  }));
+  page.LooseLines.push(line);
   return line;
 }
 

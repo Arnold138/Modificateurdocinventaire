@@ -334,6 +334,21 @@ if (args.Length > 0 && args[0] == "plan-dump")
 if (args.Length > 0 && args[0] == "lotword") { foreach (var w in args.Skip(1)) Console.WriteLine(w + " -> " + (RetoucheInventaire.Core.Model.Lots.LotWord(w) ?? "null")); return 0; }
 if (args.Length > 0 && args[0] == "stress-scenario") return Stress.Scenario(args[1], args[2], args[3]);
 if (args.Length > 0 && args[0] == "stress-replay") return Stress.Replay(args[1], args[2], args[3], args[4]);
+if (args.Length > 0 && args[0] == "grids")
+{
+    var (img, _) = Fixtures.Load(args[1]);
+    {
+        var gray = img.ToGray(); int W = gray.Width, H = gray.Height;
+        int thr = Math.Clamp(RetoucheInventaire.Core.Imaging.ImageOps.Otsu(gray) + 30, 140, 200);
+        var dark = new bool[W * H]; for (int i = 0; i < dark.Length; i++) dark[i] = gray.Data[i] < thr;
+        var v = RuleDetector.VerticalLines(dark, W, H, Math.Max(6, W / 150), Math.Max(30, H / 40));
+        foreach (var grp in RuleDetector.GroupByVerticalOverlap(v))
+            Console.WriteLine("groupe : " + string.Join("  ", grp.OrderBy(l => l.X).Select(l => $"x{(int)l.X} {(int)l.Y0}-{(int)l.Y1}")));
+    }
+    foreach (var g in RuleDetector.Detect(img))
+        Console.WriteLine($"tableau {g.Bounds} colonnes {string.Join(",", g.ColumnXs.Select(x => (int)x))} rangées {string.Join(",", g.RowYs.Select(y => (int)y))}");
+    return 0;
+}
 if (args.Length > 0 && args[0] == "perf")
 {
     // Temps des étapes d'une action de l'application (projet de banc) : où passe le temps ?

@@ -5,7 +5,7 @@ import { Quad } from './core/geometry.js';
 import { normalize, render, rotate90, warp } from './core/imaging.js';
 import { detectGrids } from './core/rules.js';
 import { prepare, mapBack, emptyFieldsWithInk, prepareCell, applyCellWords } from './core/ocrprep.js';
-import { newPage, newProject, analyze, reclassify, allFields, isModified, cycleKind, kindLabel, findLine, firstText, upgradePage, carryOver, allLines, lineBounds } from './core/model.js';
+import { newPage, newProject, analyze, reclassify, allFields, isModified, cycleKind, kindLabel, findLine, firstText, upgradePage, carryOver, allLines, lineBounds, applyLocks } from './core/model.js';
 import { buildPdf } from './core/pdf.js';
 import { textItems, onSource } from './core/textlayer.js';
 import { buildTxt, txtBlob, composeIntoSource, outputName } from './core/exports.js';
@@ -19,7 +19,7 @@ import { planArrangement, viewOf, composePage, unitCrop, pageArranged, mapY, unm
 import { recomputeTotals, isComputedCell, computedValue } from './core/totals.js';
 import { hasLotCell, lotSegment, printedLotZone, applyPrintedLots, numberBox, columnWidth, moveToRow, setNarrowing, snapshotSort } from './core/lots.js';
 import { repairPending, untouched, regrid, brokenBlank, CURRENT_GRID } from './core/pagerepair.js';
-import { completeInkLines, INK_REV, addInkLineAt } from './core/inklines.js';
+import { completeInkLines, INK_REV, addInkLineAt, addLooseInkLine } from './core/inklines.js';
 import { frameSignature, lotFrameEnabled, frameToggles } from './core/lotcolumn.js';
 import { canCopyLine, canAddRows, canAddAbove, canSplit, addedRowOf, copyLine, addBlankLine, locate, splitAt, splitTypedText, removeAddedRow, canSplitBelow, splitBelow, addTotalLine, lastObjectLine, rowTrimOf, trimRow, untrimRow, trimsOf, compactRow, canCompact, setGap, autoCompactMoved } from './core/rows.js';
 import { decodeImage, pdfPages, isImageName, mimeOf } from './services/decode.js';
@@ -445,6 +445,14 @@ async function showPage(n, { flat = null, fit = true, keepScroll = false } = {})
       replan();
       refreshView().then(() => state.view?.inputs.get(added.Cells[0])?.focus({ preventScroll: true }));
       status('Cette écriture est maintenant une ligne : tapez pour la remplacer, ou clic droit pour la supprimer.');
+      scheduleSave();
+    },
+    onLooseInk: (v, ink) => {
+      pushUndo();
+      const added = addLooseInkLine(page, ink);
+      replan();
+      refreshView().then(() => state.view?.inputs.get(added.Cells[0])?.focus({ preventScroll: true }));
+      status('Cette écriture est maintenant une ligne : tapez pour la remplacer.');
       scheduleSave();
     },
     onLineMenu: (v, f, at) => { if (!state.busy) lineMenu(f, at); },
@@ -1519,6 +1527,12 @@ async function loadProjectById(id) {
   // Lignes agrandies posées par-dessus une ligne vide (version précédente) : remises juste sous leur texte.
   let reseated = false;
   for (const p of pages()) reseated = reseatExtras(p) || reseated;
+  // Texte hors tableau verrouillé par une version précédente : de nouveau modifiable (même règle que Windows).
+  for (const p of pages()) {
+    const locked = [...allFields(p)].filter((f) => f.Locked).length;
+    applyLocks(p);
+    if ([...allFields(p)].filter((f) => f.Locked).length !== locked) reseated = true;
+  }
   const grown = growTypedLines() || reseated;
   await showPage(0);
   if (note) status(note);

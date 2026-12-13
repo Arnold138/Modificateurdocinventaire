@@ -4,8 +4,8 @@
 import { analyze, allLines, allFields, isModified, newPage } from './model.js';
 import { addBlankPage, canBeModel } from './addpage.js';
 
-/** Lecture des filets actuelle (page.GridRev) : 1 = bord gauche coupé et filets penchés repris. */
-export const CURRENT_GRID = 1;
+/** Lecture des filets actuelle (page.GridRev) : 1 = bord gauche coupé et filets penchés repris ; 2 = filet en deux morceaux décalés (scan penché). */
+export const CURRENT_GRID = 2;
 
 const emptyRect = (r) => !r || r.Width <= 0 || r.Height <= 0;
 const blankText = (s) => (s ?? '').trim().length === 0;

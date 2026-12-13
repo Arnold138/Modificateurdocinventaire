@@ -647,7 +647,28 @@ export class PageView {
       this.cb.onInkLine?.(this, vt.table, s.r, pTop, pBottom, c.inks.map((k) => (k.Width > 0 ? { ...k, Y: k.Y + dy } : k)));
       return true;
     }
-    return false;
+    if (this.view.tables.some((vt) => vt.ColumnXs?.length > 1 && x >= vt.ColumnXs[0] && x <= vt.ColumnXs[vt.ColumnXs.length - 1] && (vt.strips ?? []).some((k) => y >= k.top && y < k.bottom))) return false;
+    // Hors des tableaux : la ligne d'écriture sous le clic (bande coupée aux tableaux pour ne pas les prendre).
+    let top = y - 60, bottom = y + 60;
+    for (const vt of this.view.tables) {
+      const st = vt.strips ?? [];
+      if (!st.length || (vt.ColumnXs?.length ?? 0) < 2) continue;
+      const tTop = Math.min(...st.map((k) => k.top)), tBottom = Math.max(...st.map((k) => k.bottom));
+      if (tBottom <= y) top = Math.max(top, tBottom + 2);
+      else if (tTop > y) bottom = Math.min(bottom, tTop - 2);
+    }
+    const cl = clusterAt(this.image, [Math.max(0, x - 900), Math.min(this.view.width, x + 900)], Math.floor(top), Math.ceil(bottom), Math.floor(y));
+    const ink = cl?.inks[0];
+    if (!ink || !(ink.Width > 0)) return false;
+    for (const pl of this.place.values()) {
+      const b = pl.box;
+      if (b && b.X + b.Width > ink.X && b.X < ink.X + ink.Width && Math.min(ink.Y + ink.Height, b.Y + b.Height) - Math.max(ink.Y, b.Y) >= 0.4 * ink.Height) return false;
+    }
+    const map = (v) => (this.cb.unmapY ? this.cb.unmapY(v) : v);
+    const lTop = map(Math.floor(ink.Y)), lBottom = map(Math.ceil(ink.Y + ink.Height));
+    if (lTop == null || lBottom == null || lBottom <= lTop) return false;
+    this.cb.onLooseInk?.(this, { X: ink.X, Y: lTop, Width: ink.Width, Height: lBottom - lTop });
+    return true;
   }
 
   /** Case à ouvrir pour un clic hors des cases (même règle que Windows). */

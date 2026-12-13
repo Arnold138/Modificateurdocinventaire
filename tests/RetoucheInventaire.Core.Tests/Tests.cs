@@ -136,7 +136,7 @@ public static class Tests
         var l5 = p5.Tables.SelectMany(t => t.Rows).SelectMany(r => r.Lines).ToList();
         Equal(LineKind.Article, l5.First(l => l.Cells[0].Text == "CARTONNAGE").Kind, "CARTONNAGE n'est pas un titre");
         Equal(LineKind.Total, l5.First(l => l.Cells[0].Text == "TOTAL STOCK").Kind, "total");
-        Check(p5.LooseLines.Any(l => l.FirstText == "5/6" && l.Cells.All(c => c.Locked)), "le numéro de page doit être hors tableau et verrouillé");
+        Check(p5.LooseLines.Any(l => l.FirstText == "5/6" && l.OutsideTable && l.Cells.All(c => !c.Locked)), "le numéro de page est hors tableau et modifiable (tout ce qui est écrit se modifie)");
     }
 
     public static void T_Champs_dans_leur_case()

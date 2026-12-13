@@ -527,6 +527,20 @@ public sealed partial class MainWindow : Window
             });
             if (added is not null && added.Cells.Count > 0) _view?.Focus(added.Cells[0]);
         };
+        view.LooseInkRequested += async (v, ink) =>
+        {
+            PrintedLine? added = null;
+            await GuardAsync("Écriture devenue une ligne", async () =>
+            {
+                PushUndo();
+                added = RetoucheInventaire.Core.Analysis.InkLines.AddLoose(v.Page, ink);
+                Replan();
+                await RefreshViewAsync();
+                SetStatus("Cette écriture est maintenant une ligne : tapez pour la remplacer.");
+                ScheduleAutosave();
+            });
+            if (added is not null) _view?.Focus(added.Cells[0]);
+        };
         view.RowMoved += async (v, table, movedRow, beforeRow) => await GuardAsync("Déplacer la rangée", async () =>
         {
             PushUndo();
@@ -2951,6 +2965,13 @@ public sealed partial class MainWindow : Window
         Lots.SetNarrowing(_project);
         // Lignes agrandies posées par-dessus une ligne vide (version précédente) : remises juste sous leur texte.
         foreach (var pg in _project.Pages) repaired |= PageLayout.ReseatExtras(pg);
+        // Texte hors tableau verrouillé par une version précédente : de nouveau modifiable.
+        foreach (var pg in _project.Pages)
+        {
+            int locked = pg.AllFields().Count(f => f.Locked);
+            PageEdits.ApplyLocks(pg);
+            repaired |= pg.AllFields().Count(f => f.Locked) != locked;
+        }
         repaired |= GrowTypedLines();
         await ShowPageAsync(0);
         Baseline("ouverture");

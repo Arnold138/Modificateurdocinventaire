@@ -36,12 +36,23 @@ export function* allFields(page) {
 
 // ---------- Analyse ----------
 
+/**
+ * « Mot » lu plus de trois fois plus haut que les mots de la page (bruit pris pour du texte dans une case vide) : écarté,
+ * sinon il collait ensemble toutes les lignes qu'il chevauche (même règle que Windows).
+ */
+function withoutGiants(words) {
+  if (words.length < 5) return words;
+  const hs = words.map((w) => w.Box.Height).sort((a, b) => a - b);
+  const median = hs[Math.floor(hs.length / 2)];
+  return words.filter((w) => w.Box.Height <= 3 * median);
+}
+
 export function analyze(page, image, rawWords, grids = null) {
   page.Width = image.w;
   page.Height = image.h;
   page.Tables = [];
   page.LooseLines = [];
-  const words = rawWords.map(clean).filter(Boolean);
+  const words = withoutGiants(rawWords.map(clean).filter(Boolean));
   const used = new Array(words.length).fill(false);
 
   for (const grid of grids ?? detectGrids(image)) page.Tables.push(buildGridTable(withoutRulesThroughText(grid, words), words, used));
@@ -62,7 +73,7 @@ export function analyze(page, image, rawWords, grids = null) {
   page.InkRev = INK_REV;
   applyLocks(page);
   page.Rev = CURRENT_REV;
-  page.GridRev = 1; // lecture des filets actuelle (pagerepair.js : CURRENT_GRID)
+  page.GridRev = 2; // lecture des filets actuelle (pagerepair.js : CURRENT_GRID)
 }
 
 /** Lecture corrigée : « I trémie » → « 1 trémie », « +1- 20 » → « +/- 20 » (le 1 et la barre / mal lus). */
@@ -429,7 +440,7 @@ export function applyLocks(page) {
   for (const line of allLines(page))
     for (const f of line.Cells) {
       const inZone = page.LockZones.some((z) => Rect.contains(z, Rect.cx(f.Box), Rect.cy(f.Box)));
-      f.Locked = line.OutsideTable || inZone;
+      f.Locked = inZone; // hors tableau aussi : tout ce qui est écrit se modifie (même règle que Windows)
       if (f.Locked && isModified(f)) f.Text = f.OriginalText;
     }
 }

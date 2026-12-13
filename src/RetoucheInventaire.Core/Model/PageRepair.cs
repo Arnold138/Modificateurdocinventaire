@@ -12,8 +12,11 @@ namespace RetoucheInventaire.Core.Model;
 /// </summary>
 public static class PageRepair
 {
-    /// <summary>Version de la lecture des filets (<see cref="Page.GridRev"/>) : 1 = bord gauche coupé et filets penchés repris.</summary>
-    public const int CurrentGrid = 1;
+    /// <summary>
+    /// Version de la lecture des filets (<see cref="Page.GridRev"/>) : 1 = bord gauche coupé et filets penchés repris ;
+    /// 2 = filet en deux morceaux décalés (scan penché), le haut du tableau n'est plus perdu.
+    /// </summary>
+    public const int CurrentGrid = 2;
 
     /// <summary>Page importée pas encore vérifiée avec la lecture actuelle des filets.</summary>
     public static bool Pending(Page page) =>

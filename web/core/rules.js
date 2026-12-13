@@ -24,7 +24,9 @@ export function detectGrids(image) {
     if (group.length < 2) continue;
     const xs = cluster(group.map((l) => l.X), 6);
     if (xs.length < 2) continue;
-    const top = Math.min(...group.map((l) => l.Y0)), bottom = Math.max(...group.map((l) => l.Y1));
+    // Hauteur du tableau : aussi les morceaux décalés d'un même filet (scan un peu penché), mais pas leur abscisse.
+    const reach = group.concat(g0.filter((l) => !group.includes(l) && l.Y1 - l.Y0 >= 0.25 * maxLen && group.some((k) => Math.abs(k.X - l.X) <= 6)));
+    const top = Math.min(...reach.map((l) => l.Y0)), bottom = Math.max(...reach.map((l) => l.Y1));
     const left = xs[0], right = xs[xs.length - 1], width = right - left;
     if (width < W * 0.15) continue;
 

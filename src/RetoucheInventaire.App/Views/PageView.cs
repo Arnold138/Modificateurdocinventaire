@@ -109,6 +109,8 @@ public sealed class PageView
     public event Action<PageView, PrintedLine>? LotAdded;
     /// <summary>Clic sur une écriture du tableau qui n'est sur aucune ligne : la rangée, le haut, le bas et l'encre (page).</summary>
     public event Action<PageView, Table, int, double, double, List<RectD>>? InkLineRequested;
+    /// <summary>Clic sur une écriture hors des tableaux qui n'est sur aucune case : son encre (coordonnées de la page).</summary>
+    public event Action<PageView, RectD>? LooseInkRequested;
     /// <summary>Rangée glissée : (tableau, rangée déplacée, rangée devant laquelle la poser ou null pour la fin).</summary>
     public event Action<PageView, Table, int, int?>? RowMoved;
     /// <summary>Poignée d'une ligne dans un bloc lâchée : (tableau, ligne, rangée avant laquelle la poser ou null : à la fin).</summary>
@@ -1267,7 +1269,31 @@ public sealed class PageView
             InkLineRequested?.Invoke(this, vt.Table, s.R, pTop.Value, pBottom.Value, inks.Select(k => k.IsEmpty ? k : k with { Y = k.Y + dy }).ToList());
             return true;
         }
-        return false;
+        if (InTable(x, y)) return false;
+        // Hors des tableaux : la ligne d'écriture sous le clic (bande coupée aux tableaux pour ne pas les prendre).
+        double top = y - 60, bottom = y + 60;
+        foreach (var vt in _view.Tables)
+        {
+            if (vt.Strips.Count == 0 || vt.ColumnXs.Count < 2) continue;
+            double tTop = vt.Strips.Min(k => k.Top), tBottom = vt.Strips.Max(k => k.Bottom);
+            if (tBottom <= y) top = Math.Max(top, tBottom + 2);
+            else if (tTop > y) bottom = Math.Min(bottom, tTop - 2);
+        }
+        var near = new List<double> { Math.Max(0, x - 900), Math.Min(_view.Width, x + 900) };
+        var cl = InkLines.ClusterAt(_image, near, (int)Math.Floor(top), (int)Math.Ceiling(bottom), (int)y);
+        if (cl is null || cl.Value.Inks.Count == 0 || cl.Value.Inks[0].IsEmpty) return false;
+        var ink = cl.Value.Inks[0];
+        foreach (var pl in _place.Values)
+        {
+            var b = pl.Cell.Box;
+            if (b.Right > ink.Left && b.Left < ink.Right && Math.Min(ink.Bottom, b.Bottom) - Math.Max(ink.Top, b.Top) >= 0.4 * ink.Height)
+                return false;
+        }
+        int? lTop = _unmapY((int)Math.Floor(ink.Top)), lBottom = _unmapY((int)Math.Ceiling(ink.Bottom));
+        if (lTop is null || lBottom is null || lBottom <= lTop) return false;
+        Trace($"clic sur une écriture hors tableau ({x:0},{y:0}) → ligne libre {lTop}-{lBottom}");
+        LooseInkRequested?.Invoke(this, RectD.FromEdges(ink.Left, lTop.Value, ink.Right, lBottom.Value));
+        return true;
     }
 
     private void OnPagePressed(object sender, PointerRoutedEventArgs e)

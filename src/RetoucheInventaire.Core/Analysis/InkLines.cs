@@ -128,6 +128,30 @@ public static class InkLines
         return line;
     }
 
+    /// <summary>
+    /// Écriture cliquée hors des tableaux (titre, note, en-tête…) qui n'est sur aucune ligne : une ligne libre qui la couvre
+    /// (page en coordonnées de la page), modifiable comme les autres.
+    /// </summary>
+    public static PrintedLine AddLoose(Page page, RectD ink)
+    {
+        var ids = page.AllFields().Select(f => f.Id).ToHashSet();
+        int n = 0;
+        string id;
+        do id = $"{page.Id}-l{n++}"; while (ids.Contains(id));
+        double pad = Math.Max(2, 0.2 * ink.Height);
+        var line = new PrintedLine { Kind = LineKind.Ignoree, OutsideTable = true };
+        line.Cells.Add(new Field
+        {
+            Id = id,
+            Column = 0,
+            Ink = ink,
+            Box = RectD.FromEdges(ink.Left - 2, ink.Top - pad, ink.Right + 2, ink.Bottom + pad),
+            FontSize = Math.Max(6, ink.Height / 1.05),
+        });
+        page.LooseLines.Add(line);
+        return line;
+    }
+
     /// <summary>Ordonnée d'origine du haut de [top, bottom[ si toute la plage est d'un seul morceau de l'image d'origine.</summary>
     private static int? Base(List<PageLayout.Piece> pieces, int top, int bottom)
     {
@@ -232,18 +256,29 @@ public static class InkLines
         return !ink.IsEmpty ? ink : l.Cells.Aggregate(RectD.Empty, (a, f) => a.Union(f.Box));
     }
 
-    /// <summary>Le paquet est (au moins pour 40 % de sa hauteur) sur une ligne existante, ou sur une case tapée.</summary>
+    /// <summary>
+    /// Le paquet est (au moins pour 40 % de sa hauteur) sur les lignes existantes, ensemble (lignes serrées lues comme un
+    /// seul paquet d'encre), ou sur une case tapée.
+    /// </summary>
     private static bool Covered(Row row, int top, int bottom)
     {
+        var spans = new List<(double A, double B)>();
         foreach (var l in row.Lines)
         {
             if (l.Cells.Any(f => f.IsModified && Math.Min(bottom, f.Box.Bottom) - Math.Max(top, f.Box.Top) >= 0.4 * (bottom - top))) return true;
             var s = Span(l);
             if (s.IsEmpty) continue;
-            double o = Math.Min(bottom, s.Bottom) - Math.Max(top, s.Top);
-            if (o >= 0.4 * (bottom - top)) return true;
+            double a = Math.Max(top, s.Top), b = Math.Min(bottom, s.Bottom);
+            if (b > a) spans.Add((a, b));
         }
-        return false;
+        double covered = 0, end = double.MinValue;
+        foreach (var (a, b) in spans.OrderBy(x => x.A))
+        {
+            double s0 = Math.Max(a, end);
+            if (b > s0) covered += b - s0;
+            end = Math.Max(end, b);
+        }
+        return covered >= 0.4 * (bottom - top);
     }
 
     private static PrintedLine? NewLine(Table t, Row row, int top, int bottom, List<RectD> inks, int nCols, double lo, double hi)

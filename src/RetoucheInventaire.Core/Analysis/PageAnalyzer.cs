@@ -14,6 +14,19 @@ public static class PageAnalyzer
     private const double Pad = 4; // marge entre un filet et la zone d'édition
 
     /// <param name="grids">Grilles déjà détectées (pour ne pas refaire le travail), ou null.</param>
+    /// <summary>
+    /// « Mot » lu plus de trois fois plus haut que les mots de la page (bruit pris pour du texte dans une case vide) : écarté.
+    /// Sinon il collait ensemble toutes les lignes qu'il chevauche (Clergerie p. 12 : « 1 ventilateur chromé », « 1 ventilateur
+    /// sur pied » et « 1 tableau paysage » ne faisaient qu'une ligne). Même règle que la version iPhone/iPad.
+    /// </summary>
+    internal static List<OcrWord> WithoutGiants(List<OcrWord> words)
+    {
+        if (words.Count < 5) return words;
+        var hs = words.Select(w => w.Box.Height).OrderBy(h => h).ToList();
+        double median = hs[hs.Count / 2];
+        return words.Where(w => w.Box.Height <= 3 * median).ToList();
+    }
+
     public static void Analyze(Page page, Raster image, IReadOnlyList<OcrWord> rawWords, IReadOnlyList<TableGrid>? grids = null)
     {
         page.Width = image.Width;
@@ -21,7 +34,7 @@ public static class PageAnalyzer
         page.Tables.Clear();
         page.LooseLines.Clear();
 
-        var words = rawWords.Select(Clean).OfType<OcrWord>().ToList();
+        var words = WithoutGiants(rawWords.Select(Clean).OfType<OcrWord>().ToList());
         var used = new bool[words.Count];
 
         foreach (var grid in grids ?? RuleDetector.Detect(image))

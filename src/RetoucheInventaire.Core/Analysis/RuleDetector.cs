@@ -36,7 +36,9 @@ public static class RuleDetector
             if (group.Count < 2) continue;
             var xs = Cluster(group.Select(l => l.X), 6);
             if (xs.Count < 2) continue;
-            double top = group.Min(l => l.Y0), bottom = group.Max(l => l.Y1);
+            // Hauteur du tableau : aussi les morceaux décalés d'un même filet (scan un peu penché), mais pas leur abscisse.
+            var reach = Reach(g0, group, maxLen);
+            double top = reach.Min(l => l.Y0), bottom = reach.Max(l => l.Y1);
             double left = xs[0], right = xs[^1], width = right - left;
             if (width < W * 0.15) continue;
 
@@ -105,6 +107,14 @@ public static class RuleDetector
         }
         return result;
     }
+
+    /// <summary>
+    /// Scan un peu penché : le même filet est lu en deux morceaux décalés de quelques pixels (haut et bas de la page). Les
+    /// morceaux d'au moins le quart du plus long filet, à côté (6 px) d'un filet retenu, comptent pour la hauteur du tableau :
+    /// sinon le haut du tableau était perdu (Clergerie p. 12 : tout ce qui est au-dessus de « 1 placard stratifié »).
+    /// </summary>
+    internal static List<VLine> Reach(List<VLine> g0, List<VLine> kept, double maxLen) =>
+        kept.Concat(g0.Where(l => !kept.Contains(l) && l.Length >= 0.25 * maxLen && kept.Any(k => Math.Abs(k.X - l.X) <= 6))).ToList();
 
     private static double Union(List<VLine> lines)
     {
@@ -219,7 +229,7 @@ public static class RuleDetector
         return runs;
     }
 
-    private static List<List<VLine>> GroupByVerticalOverlap(List<VLine> lines)
+    internal static List<List<VLine>> GroupByVerticalOverlap(List<VLine> lines)
     {
         var parent = Enumerable.Range(0, lines.Count).ToArray();
         int Find(int i) => parent[i] == i ? i : parent[i] = Find(parent[i]);
