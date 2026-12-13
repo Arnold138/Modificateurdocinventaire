@@ -512,6 +512,21 @@ public sealed partial class MainWindow : Window
             SetStatus("Case de lot ajoutée : tapez le numéro.");
             ScheduleAutosave();
         });
+        view.InkLineRequested += async (v, table, r, top, bottom, inks) =>
+        {
+            PrintedLine? added = null;
+            await GuardAsync("Écriture devenue une ligne", async () =>
+            {
+                PushUndo();
+                added = RetoucheInventaire.Core.Analysis.InkLines.AddAt(v.Page, table, r, top, bottom, inks);
+                if (added is null) return;
+                Replan();
+                await RefreshViewAsync();
+                SetStatus("Cette écriture est maintenant une ligne : tapez pour la remplacer, ou clic droit pour la supprimer.");
+                ScheduleAutosave();
+            });
+            if (added is not null && added.Cells.Count > 0) _view?.Focus(added.Cells[0]);
+        };
         view.RowMoved += async (v, table, movedRow, beforeRow) => await GuardAsync("Déplacer la rangée", async () =>
         {
             PushUndo();

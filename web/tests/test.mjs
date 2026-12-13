@@ -1,5 +1,6 @@
 // Tests du cœur JavaScript (version iPad) sur les mêmes pages que la version Windows.
 // Usage : node web/tests/test.mjs [fichier .txt exporté par la version Windows, pour comparaison]
+import { clusterAt, addInkLineAt } from '../core/inklines.js';
 import { readFileSync, readdirSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -310,6 +311,25 @@ test('Écriture non lue (barrée, manuscrite) : une ligne à part, la ligne du d
   const i = row.Lines.indexOf(ink);
   check(i > 0 && row.Lines[i - 1].Cells.every((f) => f.Box.Y + f.Box.Height <= c0.Box.Y + 0.5), 'la ligne du dessus ne mord pas dessus');
   check(!c0.Locked && c0.Text === '', 'case vide, modifiable');
+});
+
+test('Clic sur une écriture sans ligne : elle devient une ligne à cet endroit, qui la couvre', () => {
+  const { n, words } = load('page1');
+  const page = newPage({ Id: 'page1' });
+  analyze(page, n.image, words);
+  const t = page.Tables.find((x) => x.Rows.some((r) => r.Lines.length >= 2));
+  const ri = t.Rows.findIndex((r) => r.Lines.length >= 2);
+  const ink = t.Rows[ri].Lines[1].Cells[0].Ink;
+  t.Rows[ri].Lines.splice(1, 1);
+  const c = clusterAt(n.image, t.ColumnXs, Math.trunc(t.RowYs[ri]), Math.trunc(t.RowYs[ri + 1]), Math.trunc(ink.Y + ink.Height / 2));
+  check(!!c, 'écriture trouvée sous le clic');
+  const line = addInkLineAt(page, t, ri, c.top, c.bottom, c.inks);
+  check(line && t.Rows[ri].Lines.indexOf(line) === 1, 'nouvelle ligne à sa place dans la rangée');
+  const b = line.Cells[0].Box;
+  check(b.Y <= ink.Y + 1 && b.Y + b.Height >= ink.Y + ink.Height - 1, 'la case couvre l\'écriture');
+  check(t.Rows[ri].Lines[0].Cells.every((f) => f.Box.Y + f.Box.Height <= b.Y + 0.5), 'la ligne du dessus ne mord pas dessus');
+  const ids = [...allFields(page)].map((f) => f.Id);
+  check(line.Cells.every((f) => f.Id.startsWith('page1-c')) && new Set(ids).size === ids.length, 'identifiants uniques');
 });
 
 test('Lots à 0 : pas de numéro, après le dernier lot dans le .txt', () => {

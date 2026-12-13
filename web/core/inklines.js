@@ -23,14 +23,14 @@ function base(seq, top, bottom) {
   return null;
 }
 
-function clusters(g, t, top, bottom, nCols) {
+function clusters(g, columnXs, top, bottom, nCols) {
   const h = bottom - top;
   const count = new Int32Array(h);
   const perCol = [], minX = [], maxX = [];
   for (let c = 0; c < nCols; c++) {
     const pc = new Int32Array(h), mn = new Int32Array(h).fill(2 ** 31 - 1), mx = new Int32Array(h).fill(-1);
     perCol.push(pc); minX.push(mn); maxX.push(mx);
-    const x0 = Math.max(0, Math.ceil(t.ColumnXs[c]) + 5), x1 = Math.min(g.w, Math.floor(t.ColumnXs[c + 1]) - 5);
+    const x0 = Math.max(0, Math.ceil(columnXs[c]) + 5), x1 = Math.min(g.w, Math.floor(columnXs[c + 1]) - 5);
     if (x1 - x0 < 6) continue;
     for (let y = 0; y < h; y++) {
       let k = 0, lo = 2 ** 31 - 1, hi = -1;
@@ -97,7 +97,7 @@ function span(l) {
 
 function covered(row, top, bottom) {
   for (const l of row.Lines) {
-    if (l.Cells.some((f) => isModified(f) && f.Box.Y < bottom && f.Box.Y + f.Box.Height > top)) return true;
+    if (l.Cells.some((f) => isModified(f) && Math.min(bottom, f.Box.Y + f.Box.Height) - Math.max(top, f.Box.Y) >= 0.4 * (bottom - top))) return true;
     const s = span(l);
     if (Rect.isEmpty(s)) continue;
     const o = Math.min(bottom, s.Y + s.Height) - Math.max(top, s.Y);
@@ -107,8 +107,9 @@ function covered(row, top, bottom) {
 }
 
 function newLine(t, row, top, bottom, inks, nCols, lo, hi) {
-  const sizes = row.Lines.flatMap((l) => l.Cells).filter((f) => f.FontSize > 0).map((f) => f.FontSize);
-  const em = sizes.length ? Math.max(...sizes) : 0;
+  // Taille du texte : celle des lignes du tableau (médiane), pas la hauteur de l'écriture (souvent plus petite).
+  const sizes = t.Rows.flatMap((x) => x.Lines).flatMap((l) => l.Cells).filter((f) => f.FontSize > 0).map((f) => f.FontSize).sort((a, b) => a - b);
+  const em = sizes.length ? sizes[Math.floor(sizes.length / 2)] : 0;
   const h = bottom - top;
   const r = t.Rows.indexOf(row);
   let y0 = Math.max(top - Math.max(2, 0.2 * h), t.RowYs[r] + 2);
@@ -121,7 +122,7 @@ function newLine(t, row, top, bottom, inks, nCols, lo, hi) {
     line.Cells.push(newField({
       Column: c, Ink: inks[c],
       Box: Rect.fromEdges(t.ColumnXs[c] + 2, y0, t.ColumnXs[c + 1] - 2, Math.max(y0 + 1, y1)),
-      FontSize: em > 0 ? Math.min(em, Math.max(6, h / 1.05)) : Math.max(6, h / 1.05),
+      FontSize: em > 0 ? em : Math.max(6, h / 1.05),
     }));
   return line;
 }
@@ -137,6 +138,48 @@ function trim(row, line) {
     for (const f of row.Lines[i + 1].Cells)
       if (f.Box.Y < bottom)
         f.Box = Rect.fromEdges(f.Box.X, Math.min(f.Box.Y + f.Box.Height - 1, Math.min(bottom, Rect.isEmpty(f.Ink) ? Infinity : f.Ink.Y)), f.Box.X + f.Box.Width, f.Box.Y + f.Box.Height);
+}
+
+/**
+ * Écriture sous un clic, dans l'image affichée : le paquet d'encre de la rangée [top, bottom[ qui contient y (à 6 px
+ * près), avec l'encre de chaque colonne ; aucun si rien n'est écrit là (même règle que Windows).
+ */
+export function clusterAt(image, columnXs, top, bottom, y) {
+  if (columnXs.length < 2) return null;
+  top = Math.max(0, top + 3); bottom = Math.min(image.h, bottom - 3);
+  if (bottom - top < 8) return null;
+  const dist = (c) => (y < c.top ? c.top - y : y >= c.bottom ? y - c.bottom + 1 : 0);
+  const list = clusters(toGray(image), columnXs, top, bottom, columnXs.length - 1).sort((a, b) => dist(a) - dist(b));
+  return list.find((c) => y >= c.top - 6 && y < c.bottom + 6) ?? null;
+}
+
+/**
+ * Écriture cliquée qui n'est sur aucune ligne : une ligne à cet endroit de la rangée r (top, bottom et l'encre de chaque
+ * colonne, en coordonnées de la page). Renvoie la ligne, ou null si elle tomberait sur une ligne existante.
+ */
+export function addInkLineAt(page, t, r, top, bottom, inks) {
+  if (r < 0 || r >= t.Rows.length || r + 1 >= t.RowYs.length || t.ColumnXs.length < 2) return null;
+  const row = t.Rows[r];
+  const at0 = row.Lines.findIndex((l) => span(l).Y > top);
+  const prev = at0 < 0 ? row.Lines[row.Lines.length - 1] : at0 > 0 ? row.Lines[at0 - 1] : null;
+  const next = at0 < 0 ? null : row.Lines[at0];
+  const lo = prev ? span(prev).Y + span(prev).Height : -Infinity, hi = next ? span(next).Y : Infinity;
+  const nCols = t.ColumnXs.length - 1;
+  inks = [...inks];
+  while (inks.length < nCols) inks.push(Rect.empty());
+  const line = newLine(t, row, Math.floor(top), Math.ceil(bottom), inks, nCols, lo, hi);
+  if (!line) return null;
+  const ids = new Set([...allFields(page)].map((f) => f.Id));
+  let n = 0;
+  for (const f of line.Cells) {
+    let id;
+    do id = `${page.Id}-c${n++}`; while (ids.has(id));
+    ids.add(id);
+    f.Id = id;
+  }
+  if (at0 < 0) row.Lines.push(line); else row.Lines.splice(at0, 0, line);
+  trim(row, line);
+  return line;
 }
 
 /**
@@ -163,7 +206,7 @@ export function completeInkLines(page, image) {
         shift = p - top;
       }
       if (top + shift < 0 || bottom + shift > g.h) continue;
-      for (const c of clusters(g, t, top + shift, bottom + shift, nCols).map((k) => ({ top: k.top - shift, bottom: k.bottom - shift, inks: k.inks }))) {
+      for (const c of clusters(g, t.ColumnXs, top + shift, bottom + shift, nCols).map((k) => ({ top: k.top - shift, bottom: k.bottom - shift, inks: k.inks }))) {
         if (covered(row, c.top, c.bottom)) continue;
         // Bout de lecture (quelques lettres) au milieu de l'écriture : sa ligne prend toute l'écriture.
         const part = row.Lines.find((l) => l.Cells.every((f) => !isModified(f)) && inside(span(l), c.top, c.bottom));

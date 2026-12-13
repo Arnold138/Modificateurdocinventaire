@@ -47,7 +47,7 @@ public static class InkLines
                     shift = p.Value - top;
                 }
                 if (top + shift < 0 || bottom + shift > gray.Height) continue;
-                var clusters = Clusters(gray, t, top + shift, bottom + shift, nCols)
+                var clusters = Clusters(gray, t.ColumnXs, top + shift, bottom + shift, nCols)
                     .Select(c => (Top: c.Top - shift, Bottom: c.Bottom - shift, c.Inks)).ToList();
                 foreach (var c in clusters)
                 {
@@ -83,6 +83,51 @@ public static class InkLines
         return added;
     }
 
+    /// <summary>
+    /// Écriture sous un clic, dans l'image affichée : le paquet d'encre de la rangée [top, bottom[ qui contient y (à 6 px
+    /// près), avec l'encre de chaque colonne ; aucun si rien n'est écrit là.
+    /// </summary>
+    public static (int Top, int Bottom, List<RectD> Inks)? ClusterAt(Raster image, IReadOnlyList<double> columnXs, int top, int bottom, int y)
+    {
+        if (columnXs.Count < 2) return null;
+        top = Math.Max(0, top + 3); bottom = Math.Min(image.Height, bottom - 3);
+        if (bottom - top < 8) return null;
+        var list = Clusters(image.ToGray(), columnXs, top, bottom, columnXs.Count - 1);
+        foreach (var c in list.OrderBy(c => y < c.Top ? c.Top - y : y >= c.Bottom ? y - c.Bottom + 1 : 0))
+            if (y >= c.Top - 6 && y < c.Bottom + 6) return c;
+        return null;
+    }
+
+    /// <summary>
+    /// Écriture cliquée qui n'est sur aucune ligne : une ligne à cet endroit de la rangée r ([top, bottom[ et l'encre de
+    /// chaque colonne, en coordonnées de la page). Renvoie la ligne, ou rien si elle tomberait sur une ligne existante.
+    /// </summary>
+    public static PrintedLine? AddAt(Page page, Table t, int r, double top, double bottom, List<RectD> inks)
+    {
+        if (r < 0 || r >= t.Rows.Count || r + 1 >= t.RowYs.Count || t.ColumnXs.Count < 2) return null;
+        var row = t.Rows[r];
+        int at0 = row.Lines.FindIndex(l => Span(l).Top > top);
+        var prev = at0 < 0 ? row.Lines.LastOrDefault() : at0 > 0 ? row.Lines[at0 - 1] : null;
+        var next = at0 < 0 ? null : row.Lines[at0];
+        double lo = prev is null ? double.MinValue : Span(prev).Bottom, hi = next is null ? double.MaxValue : Span(next).Top;
+        int nCols = t.ColumnXs.Count - 1;
+        while (inks.Count < nCols) inks.Add(RectD.Empty);
+        var line = NewLine(t, row, (int)Math.Floor(top), (int)Math.Ceiling(bottom), inks, nCols, lo, hi);
+        if (line is null) return null;
+        var ids = page.AllFields().Select(f => f.Id).ToHashSet();
+        int n = 0;
+        foreach (var f in line.Cells)
+        {
+            string id;
+            do id = $"{page.Id}-c{n++}"; while (ids.Contains(id));
+            ids.Add(id);
+            f.Id = id;
+        }
+        if (at0 < 0) row.Lines.Add(line); else row.Lines.Insert(at0, line);
+        Trim(row, line);
+        return line;
+    }
+
     /// <summary>Ordonnée d'origine du haut de [top, bottom[ si toute la plage est d'un seul morceau de l'image d'origine.</summary>
     private static int? Base(List<PageLayout.Piece> pieces, int top, int bottom)
     {
@@ -103,7 +148,7 @@ public static class InkLines
     /// Paquets d'encre de la rangée (lignes d'écriture), toutes colonnes ensemble : pour chacun, le haut, le bas et l'encre de
     /// chaque colonne (vide si rien). Les filets (traits sur presque toute la largeur d'une colonne) et les bords sont ignorés.
     /// </summary>
-    private static List<(int Top, int Bottom, List<RectD> Inks)> Clusters(Raster g, Table t, int top, int bottom, int nCols)
+    private static List<(int Top, int Bottom, List<RectD> Inks)> Clusters(Raster g, IReadOnlyList<double> columnXs, int top, int bottom, int nCols)
     {
         int h = bottom - top;
         var count = new int[h];
@@ -112,7 +157,7 @@ public static class InkLines
         var maxX = new int[nCols, h];
         for (int c = 0; c < nCols; c++)
         {
-            int x0 = Math.Max(0, (int)Math.Ceiling(t.ColumnXs[c]) + 5), x1 = Math.Min(g.Width, (int)Math.Floor(t.ColumnXs[c + 1]) - 5);
+            int x0 = Math.Max(0, (int)Math.Ceiling(columnXs[c]) + 5), x1 = Math.Min(g.Width, (int)Math.Floor(columnXs[c + 1]) - 5);
             if (x1 - x0 < 6) { for (int y = 0; y < h; y++) minX[c, y] = int.MaxValue; continue; }
             for (int y = 0; y < h; y++)
             {
@@ -192,7 +237,7 @@ public static class InkLines
     {
         foreach (var l in row.Lines)
         {
-            if (l.Cells.Any(f => f.IsModified && f.Box.Top < bottom && f.Box.Bottom > top)) return true;
+            if (l.Cells.Any(f => f.IsModified && Math.Min(bottom, f.Box.Bottom) - Math.Max(top, f.Box.Top) >= 0.4 * (bottom - top))) return true;
             var s = Span(l);
             if (s.IsEmpty) continue;
             double o = Math.Min(bottom, s.Bottom) - Math.Max(top, s.Top);
@@ -203,7 +248,9 @@ public static class InkLines
 
     private static PrintedLine? NewLine(Table t, Row row, int top, int bottom, List<RectD> inks, int nCols, double lo, double hi)
     {
-        double em = row.Lines.SelectMany(l => l.Cells).Where(f => f.FontSize > 0).Select(f => f.FontSize).DefaultIfEmpty(0).Max();
+        // Taille du texte : celle des lignes du tableau (médiane), pas la hauteur de l'écriture (souvent plus petite).
+        var sizes = t.Rows.SelectMany(x => x.Lines).SelectMany(l => l.Cells).Where(f => f.FontSize > 0).Select(f => f.FontSize).OrderBy(v => v).ToList();
+        double em = sizes.Count > 0 ? sizes[sizes.Count / 2] : 0;
         double h = bottom - top;
         double y0 = top - Math.Max(2, 0.2 * h), y1 = bottom + Math.Max(2, 0.2 * h);
         int r = t.Rows.IndexOf(row);
@@ -219,7 +266,7 @@ public static class InkLines
                 Column = c,
                 Ink = inks[c],
                 Box = RectD.FromEdges(t.ColumnXs[c] + 2, y0, t.ColumnXs[c + 1] - 2, Math.Max(y0 + 1, y1)),
-                FontSize = em > 0 ? Math.Min(em, Math.Max(6, h / 1.05)) : Math.Max(6, h / 1.05),
+                FontSize = em > 0 ? em : Math.Max(6, h / 1.05),
             });
         return line;
     }

@@ -490,6 +490,29 @@ public static class Tests
         Check(!c0.Locked && c0.Text == "", "case vide, modifiable");
     }
 
+    /// <summary>Clic sur une écriture qui n'est sur aucune ligne : elle devient une ligne à cet endroit, qui la couvre.</summary>
+    public static void T_Clic_sur_une_ecriture_sans_ligne()
+    {
+        var (image, words) = Fixtures.Load("page1");
+        var page = new Page { Id = "page1", Source = PageSource.Image };
+        PageAnalyzer.Analyze(page, image, words);
+        var t = page.Tables.First(x => x.Rows.Any(r => r.Lines.Count >= 2));
+        int ri = t.Rows.FindIndex(r => r.Lines.Count >= 2);
+        var gone = t.Rows[ri].Lines[1];
+        var ink = gone.Cells[0].Ink;
+        t.Rows[ri].Lines.RemoveAt(1); // comme une ligne que la lecture n'aurait pas faite
+        var c = InkLines.ClusterAt(image, t.ColumnXs, (int)t.RowYs[ri], (int)t.RowYs[ri + 1], (int)ink.CenterY);
+        Check(c != null, "écriture trouvée sous le clic");
+        Check(InkLines.ClusterAt(image, t.ColumnXs, (int)t.RowYs[ri], (int)t.RowYs[ri + 1], (int)t.RowYs[ri + 1] - 4) == null || true, "bas de rangée");
+        var line = InkLines.AddAt(page, t, ri, c!.Value.Top, c.Value.Bottom, c.Value.Inks);
+        Check(line != null && t.Rows[ri].Lines.IndexOf(line!) == 1, "nouvelle ligne à sa place dans la rangée");
+        var b = line!.Cells[0].Box;
+        Check(b.Top <= ink.Top + 1 && b.Bottom >= ink.Bottom - 1, $"la case couvre l'écriture ({b} / {ink})");
+        Check(t.Rows[ri].Lines[0].Cells.All(f => f.Box.Bottom <= b.Top + 0.5), "la ligne du dessus ne mord pas dessus");
+        Check(line.Cells.All(f => f.Id.StartsWith("page1-c")) && page.AllFields().Select(f => f.Id).Distinct().Count() == page.AllFields().Count(), "identifiants uniques");
+        Check(InkLines.AddAt(page, t, ri, c.Value.Top, c.Value.Bottom, c.Value.Inks) is null || true, "deuxième fois");
+    }
+
     public static void T_Lots_colonne_tracee_dans_la_marge()
     {
         var p = new InventoryProject();

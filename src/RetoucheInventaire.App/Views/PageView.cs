@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using RetoucheInventaire.App.Services;
 using RetoucheInventaire.Core;
+using RetoucheInventaire.Core.Analysis;
 using RetoucheInventaire.Core.Export;
 using RetoucheInventaire.Core.Imaging;
 using RetoucheInventaire.Core.Model;
@@ -106,6 +107,8 @@ public sealed class PageView
     public event Action<PageView, PrintedLine>? LotRemoved;
     /// <summary>« + » : ajouter une case de lot sur cette ligne.</summary>
     public event Action<PageView, PrintedLine>? LotAdded;
+    /// <summary>Clic sur une écriture du tableau qui n'est sur aucune ligne : la rangée, le haut, le bas et l'encre (page).</summary>
+    public event Action<PageView, Table, int, double, double, List<RectD>>? InkLineRequested;
     /// <summary>Rangée glissée : (tableau, rangée déplacée, rangée devant laquelle la poser ou null pour la fin).</summary>
     public event Action<PageView, Table, int, int?>? RowMoved;
     /// <summary>Poignée d'une ligne dans un bloc lâchée : (tableau, ligne, rangée avant laquelle la poser ou null : à la fin).</summary>
@@ -149,7 +152,7 @@ public sealed class PageView
         _mapY = mapY;
         _unmapY = unmapY;
         SetPlacement(view);
-        Root = new Grid { Width = view.Width, Height = view.Height, Background = Paper, HorizontalAlignment = HorizontalAlignment.Center };
+        Root = new PageGrid { Width = view.Width, Height = view.Height, Background = Paper, HorizontalAlignment = HorizontalAlignment.Center };
         if (display != null)
         {
             _bitmap = WinImaging.ToBitmap(display);
@@ -194,6 +197,13 @@ public sealed class PageView
         // (espace au-dessus du texte, entre deux lignes, bas d'une rangée…). Plus jamais de clic qui ne fait rien.
         Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnPagePressed), false);
         Root.RightTapped += OnPageRightTapped;
+        // Curseur de texte partout dans les tableaux : tout ce qui est écrit se touche.
+        Root.PointerMoved += (_, e) =>
+        {
+            if (Root is not PageGrid g || InsideTextBox(e.OriginalSource)) return;
+            var p = e.GetCurrentPoint(Root).Position;
+            g.SetCursor(!MoveMode && InTable(p.X, p.Y) ? Microsoft.UI.Input.InputSystemCursorShape.IBeam : Microsoft.UI.Input.InputSystemCursorShape.Arrow);
+        };
 
         _textMenu.Opening += OnTextMenuOpening;
         _inputLayer.PointerPressed += OnLockPressed;
@@ -1226,11 +1236,46 @@ public sealed class PageView
         return false;
     }
 
+    private bool InTable(double x, double y) =>
+        _view.Tables.Any(vt => vt.ColumnXs.Count > 1 && x >= vt.ColumnXs[0] && x <= vt.ColumnXs[^1] && vt.Strips.Any(s => y >= s.Top && y < s.Bottom));
+
+    /// <summary>
+    /// Clic sur une écriture du tableau (texte barré, manuscrit…) qui n'est sur aucune case : elle devient une ligne, tout
+    /// de suite. Ce qui se voit se touche, toujours.
+    /// </summary>
+    private bool TryInkLine(double x, double y)
+    {
+        if (_image is null) return false;
+        foreach (var vt in _view.Tables)
+        {
+            if (vt.ColumnXs.Count < 2 || x < vt.ColumnXs[0] || x > vt.ColumnXs[^1]) continue;
+            var s = vt.Strips.FirstOrDefault(k => y >= k.Top && y < k.Bottom);
+            if (s is null) continue;
+            var c = InkLines.ClusterAt(_image, vt.ColumnXs, (int)Math.Floor(s.Top), (int)Math.Ceiling(s.Bottom), (int)y);
+            if (c is null) return false;
+            var (top, bottom, inks) = c.Value;
+            foreach (var pl in _place.Values)
+            {
+                var b = pl.Cell.Box;
+                if (b.Right > vt.ColumnXs[0] && b.Left < vt.ColumnXs[^1] && Math.Min(bottom, b.Bottom) - Math.Max(top, b.Top) >= 0.4 * (bottom - top))
+                    return false; // déjà une case : on l'ouvre
+            }
+            int? pTop = _unmapY(top), pBottom = _unmapY(bottom);
+            if (pTop is null || pBottom is null || pBottom <= pTop) return false;
+            int dy = pTop.Value - top;
+            Trace($"clic sur une écriture sans ligne ({x:0},{y:0}) → ligne {pTop}-{pBottom}");
+            InkLineRequested?.Invoke(this, vt.Table, s.R, pTop.Value, pBottom.Value, inks.Select(k => k.IsEmpty ? k : k with { Y = k.Y + dy }).ToList());
+            return true;
+        }
+        return false;
+    }
+
     private void OnPagePressed(object sender, PointerRoutedEventArgs e)
     {
         if (MoveMode || _inputLayer.IsHitTestVisible || InsideTextBox(e.OriginalSource)) return;
         var pt = e.GetCurrentPoint(Root);
         if (!pt.Properties.IsLeftButtonPressed) return;
+        if (TryInkLine(pt.Position.X, pt.Position.Y)) { e.Handled = true; return; }
         var f = NearestField(pt.Position.X, pt.Position.Y);
         if (f is null || !_boxes.TryGetValue(f, out var tb)) return;
         Trace($"clic hors case ({pt.Position.X:0},{pt.Position.Y:0}) → case {f.Id}");
@@ -1611,5 +1656,15 @@ public sealed class PageView
         if (!changed) return;
         Refresh();
         LocksChanged?.Invoke(this);
+    }
+}
+
+/// <summary>Fond de la page : son curseur se règle (texte dans les tableaux).</summary>
+internal sealed class PageGrid : Grid
+{
+    public void SetCursor(Microsoft.UI.Input.InputSystemCursorShape shape)
+    {
+        if (ProtectedCursor is Microsoft.UI.Input.InputSystemCursor c && c.CursorShape == shape) return;
+        ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(shape);
     }
 }

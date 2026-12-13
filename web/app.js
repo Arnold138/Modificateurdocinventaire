@@ -19,7 +19,7 @@ import { planArrangement, viewOf, composePage, unitCrop, pageArranged, mapY, unm
 import { recomputeTotals, isComputedCell, computedValue } from './core/totals.js';
 import { hasLotCell, lotSegment, printedLotZone, applyPrintedLots, numberBox, columnWidth, moveToRow, setNarrowing, snapshotSort } from './core/lots.js';
 import { repairPending, untouched, regrid, brokenBlank, CURRENT_GRID } from './core/pagerepair.js';
-import { completeInkLines, INK_REV } from './core/inklines.js';
+import { completeInkLines, INK_REV, addInkLineAt } from './core/inklines.js';
 import { frameSignature, lotFrameEnabled, frameToggles } from './core/lotcolumn.js';
 import { canCopyLine, canAddRows, canAddAbove, canSplit, addedRowOf, copyLine, addBlankLine, locate, splitAt, splitTypedText, removeAddedRow, canSplitBelow, splitBelow, addTotalLine, lastObjectLine, rowTrimOf, trimRow, untrimRow, trimsOf, compactRow, canCompact, setGap, autoCompactMoved } from './core/rows.js';
 import { decodeImage, pdfPages, isImageName, mimeOf } from './services/decode.js';
@@ -436,6 +436,15 @@ async function showPage(n, { flat = null, fit = true, keepScroll = false } = {})
       // La case est prête : le curseur y est, on tape le numéro tout de suite.
       refreshView().then(() => state.view?.lotInputs.get(line)?.focus({ preventScroll: true }));
       status('Case de lot ajoutée : tapez le numéro.');
+      scheduleSave();
+    },
+    onInkLine: (v, table, r, top, bottom, inks) => {
+      pushUndo();
+      const added = addInkLineAt(page, table, r, top, bottom, inks);
+      if (!added) return;
+      replan();
+      refreshView().then(() => state.view?.inputs.get(added.Cells[0])?.focus({ preventScroll: true }));
+      status('Cette écriture est maintenant une ligne : tapez pour la remplacer, ou clic droit pour la supprimer.');
       scheduleSave();
     },
     onLineMenu: (v, f, at) => { if (!state.busy) lineMenu(f, at); },
@@ -2207,5 +2216,5 @@ async function start() {
 
 applyPrefs();
 window.addEventListener('DOMContentLoaded', start);
-window.__app = { state }; // essais automatiques
+window.__app = { state, refresh: () => refreshView() }; // essais automatiques
 export { state };

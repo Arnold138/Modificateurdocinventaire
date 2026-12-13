@@ -11,6 +11,7 @@ import { frameToggles } from '../core/lotcolumn.js';
 import { font, lotSize, textLayout, isMultiline, LINE_HEIGHT, strikeSegments, rasterToCanvas, freeCanvas, cleanPatch } from '../services/canvas.js';
 import { adjustStrikes, colorRuns, hasColors, textColor } from '../core/strikes.js';
 import { baseBox } from '../core/layout.js';
+import { clusterAt } from '../core/inklines.js';
 import { isComputedCell } from '../core/totals.js';
 
 const BADGES = { Titre: ['T', '#0067c0'], Total: ['Σ', '#107c10'], EnTete: ['E', '#606060'], Ignoree: ['×', '#b42828'] };
@@ -69,6 +70,7 @@ export class PageView {
     const outside = (e) => !e.target.closest('input, textarea, button, .lockpad, .grip, .handle') && !this.moveMode;
     this.root.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || !outside(e)) return;
+      if (this.tryInkLine(e.clientX, e.clientY)) { e.preventDefault(); return; }
       const f = this.nearestField(e.clientX, e.clientY);
       if (!f) return;
       e.preventDefault();
@@ -612,6 +614,40 @@ export class PageView {
       box.style[k] = input.style[k] || getComputedStyle(input)[k];
     box.classList.toggle('multi', isMultiline(f));
     box.innerHTML = colorRuns(f).map((r) => `<span style="color:${textColor(r.color)}">${escapeHtml(f.Text.slice(r.start, r.end))}</span>`).join('');
+  }
+
+  /** Point de l'écran → point de la page affichée. */
+  pagePoint(cx, cy) {
+    const r = this.root.getBoundingClientRect();
+    const s = r.width / this.view.width || 1;
+    return { x: (cx - r.left) / s, y: (cy - r.top) / s };
+  }
+
+  /**
+   * Clic sur une écriture du tableau (texte barré, manuscrit…) qui n'est sur aucune case : elle devient une ligne, tout
+   * de suite. Ce qui se voit se touche, toujours (même règle que Windows).
+   */
+  tryInkLine(cx, cy) {
+    if (!this.image) return false;
+    const { x, y } = this.pagePoint(cx, cy);
+    for (const vt of this.view.tables) {
+      const xs = vt.ColumnXs;
+      if (!xs || xs.length < 2 || x < xs[0] || x > xs[xs.length - 1]) continue;
+      const s = (vt.strips ?? []).find((k) => y >= k.top && y < k.bottom);
+      if (!s) continue;
+      const c = clusterAt(this.image, xs, Math.floor(s.top), Math.ceil(s.bottom), Math.floor(y));
+      if (!c) return false;
+      for (const pl of this.place.values()) {
+        const b = pl.box;
+        if (b && b.X + b.Width > xs[0] && b.X < xs[xs.length - 1] && Math.min(c.bottom, b.Y + b.Height) - Math.max(c.top, b.Y) >= 0.4 * (c.bottom - c.top)) return false;
+      }
+      const pTop = this.cb.unmapY ? this.cb.unmapY(c.top) : c.top, pBottom = this.cb.unmapY ? this.cb.unmapY(c.bottom) : c.bottom;
+      if (pTop == null || pBottom == null || pBottom <= pTop) return false;
+      const dy = pTop - c.top;
+      this.cb.onInkLine?.(this, vt.table, s.r, pTop, pBottom, c.inks.map((k) => (k.Width > 0 ? { ...k, Y: k.Y + dy } : k)));
+      return true;
+    }
+    return false;
   }
 
   /** Case à ouvrir pour un clic hors des cases (même règle que Windows). */
